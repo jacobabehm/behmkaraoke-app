@@ -1,0 +1,29 @@
+{# Who is using this device: their name, and whether they run the night. #}
+<dialog id="person-dialog" aria-labelledby="person-title">
+  <form id="name-form">
+    <h2 id="person-title">Your name</h2>
+    <p class="muted">Shows up next to the songs you add.</p>
+    <input class="input" id="name-input" maxlength="30" autocomplete="off" aria-labelledby="person-title" required />
+    <div class="dialog-actions">
+      <button type="button" class="button" id="name-cancel">Cancel</button>
+      <button class="button is-primary" id="name-save">Save</button>
+    </div>
+  </form>
+  <section id="person-host">
+    <h2>Host</h2>
+    {% if is_this_computer() %}
+    <p class="muted">This is the karaoke computer, so it always has the host controls.</p>
+    {% elif not is_pin_set() %}
+    <p class="muted">Everyone is a host until you set a PIN in <a href="{{ url_for('info.info', tab='general') }}">Settings</a>.</p>
+    {% elif is_admin() %}
+    <p class="muted">You are logged in as host on this device.</p>
+    <form action="{{ url_for('admin.logout') }}" method="post"><button class="button">Log out as host</button></form>
+    {% else %}
+    <form action="{{ url_for('admin.auth') }}" method="post" class="host-pin">
+      <input type="hidden" name="next" value="/console" />
+      <input class="input pin-input" type="password" name="admin_password" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" title="4 digits" placeholder="PIN" aria-label="Host PIN" autocomplete="off" required />
+      <button class="button">Log in as host</button>
+    </form>
+    {% endif %}
+  </section>
+</dialog>

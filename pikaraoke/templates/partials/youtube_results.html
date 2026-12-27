@@ -1,0 +1,73 @@
+{# Fetched into the Songs page under the library matches. #}
+{% if results %}
+		<ul id="search-results" class="search_result_items">
+			{% for result in results %}
+			{% set local_path = library_matches.get(result.video_id) %}
+			<li data-ytID="{{result.video_id}}" data-ytTitle="{{result.title}}" value="{{result.url}}" data-index="{{loop.index0}}"{% if result.video_id in set_aside %} hidden{% endif %}>
+				<div class="img-wrapper" data-url="{{result.url}}">
+					<div class="img-frame">
+						<img src="https://img.youtube.com/vi/{{result.video_id}}/mqdefault.jpg" />
+						{# On the thumbnail rather than after the title: titles wrap, so a tag
+						   trailing the text lands wherever the last line happens to end. #}
+						{% if local_path %}
+						{# MSG: Badge on a YouTube search result marking a song that is already downloaded. #}
+						<span class="library-badge">{% trans %}In library{% endtrans %}</span>
+						{% endif %}
+						{% if result.duration %}<span class="duration-badge">{{ result.duration }}</span>{% endif %}
+					</div>
+				</div>
+				<div class="search_result_items_meta">
+					<div>
+						{{result.title}}
+						{% if result.channel %}<div class="is-size-7 has-text-grey">{{ result.channel }}{% if result.verified %} <span title="Verified channel">✓</span>{% endif %}{% if result.views %} · {{ result.views | compact_number }} views{% endif %}</div>{% endif %}
+						{% if result.video_id in set_aside %}<div class="maybe-held">{{ set_aside[result.video_id] }}</div>{% endif %}
+						{% if result.video_id in unsure %}<div class="maybe-held">Could not spot any lyrics. Preview it first.</div>{% endif %}
+						{% if similar.get(result.video_id) and not local_path %}
+						<div class="maybe-held">We may already have this: {{ filename_from_path(similar[result.video_id]) }}</div>
+						{% endif %}
+						<a href="{{result.url}}" target="_blank" rel="noopener noreferrer" class="is-size-7 has-text-info">YouTube ↗</a>
+					</div>
+					<div class="search_result_items_actions">
+						<button class="button preview-btn"><span class="icon"><i class="icon-play"></i></span><span>Preview</span></button>
+						{% if local_path %}
+						{# Already downloaded, so queue it rather than fetching a second copy. #}
+						<a
+							class="button is-info add-song-link"
+							href="#"
+							data-song="{{url_escape(local_path.encode('utf-8','surrogateescape'))}}"
+						>
+							<span class="icon"><i class="icon-list-add"></i></span>
+							{# MSG: Button which adds an already-downloaded song to the queue. #}
+							<span>{% trans %}Add to queue{% endtrans %}</span>
+						</a>
+						{% elif similar.get(result.video_id) %}
+						<button class="button is-info add-song-link" data-song="{{url_escape(similar[result.video_id].encode('utf-8','surrogateescape'))}}">Queue the one we have</button>
+						<button class="button search_result_items_download" data-queue="1">Get this version too</button>
+						{% else %}
+						{# The row states the intent, so there is no global "queue once downloaded" toggle. #}
+						{# The label needs its own span: with a bare text node the icon is the
+						   only element child, and Bulma's icon-only-button rule then applies
+						   negative margins that pull the text over the glyph. #}
+						{# MSG: Button which downloads a song and puts it straight in the queue. #}
+						<button class="button is-info search_result_items_download" data-queue="1">
+							<span class="icon"><i class="icon-list-add"></i></span>
+							<span>{% trans %}Add to queue{% endtrans %}</span>
+						</button>
+						{# MSG: Button which downloads a song into the library without queuing it. #}
+						<button class="button search_result_items_download" data-queue="">
+							<span class="icon"><i class="icon-down-circled"></i></span>
+							<span>{% trans %}Save for later{% endtrans %}</span>
+						</button>
+						{% endif %}
+					</div>
+				</div>
+			</li>
+			{% endfor %}
+		</ul>
+		{% if set_aside %}<button class="button" id="show-set-aside">Show {{ set_aside | length }} more without lyrics or made with MIDI</button>{% endif %}
+{% else %}
+<p class="empty-note">Nothing on YouTube matched that.</p>
+{% endif %}
+{% if is_admin() %}
+<p class="empty-note">No good version? <a href="{{ url_for('console.make_page', song=query) }}">Make our own from the original recording</a></p>
+{% endif %}

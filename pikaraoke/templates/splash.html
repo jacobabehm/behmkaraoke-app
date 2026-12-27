@@ -1,0 +1,445 @@
+{% extends 'base.html' %} {% block scripts %}
+<script src="{{ url_for('static', filename='js/subtitles-octopus.js') }}"></script>
+<script>
+  // Use this config object to pass data from the jinja2 template to the splash.js code
+  const PikaraokeConfig = {
+    hasBgVideo: "{{ has_bg_video }}" == 'True',
+    bgMusicVolume: "{{ bg_music_volume }}" * 1,
+    disableBgMusic: "{{ disable_bg_music }}" == 'True',
+    disableBgVideo: "{{ disable_bg_video }}" == 'True',
+    showSplashClock: "{{ show_splash_clock }}" == 'True',
+    window: {{ window | tojson }},
+    guestWifiVisible: {{ wifi.visible | tojson }},
+    hideOverlay: "{{ hide_overlay }}" == 'True',
+    hideSessionName: "{{ hide_session_name }}" == 'True',
+    translations: {
+      socketConnectionLost: {{ _('Connection lost. Is the server still running?') | tojson }},
+      unsupportedBrowser: {{ _('This browser is not fully supported. You may experience streaming issues. Please use Chrome/Safari/Firefox/Edge for best results.') | tojson }},
+    },
+  };
+</script>
+<script src="{{ url_for('static', filename='js/signalsmith-stretch-1.3.2.js') }}"></script>
+<script src="{{ url_for('static', filename='js/live-key.js') }}"></script>
+<script src="{{ url_for('static', filename='js/splash.js') }}"></script>
+{% endblock %} {% block body %}
+{# Fills the screen between songs, so the next singer sees their name from anywhere. #}
+<div id="announce" aria-hidden="true">
+  <div class="announce-bars">{% for height in (34, 58, 42, 76, 52, 92, 66, 100, 72, 48) %}<i style="height: {{ height }}%; animation-duration: {{ 0.6 + (loop.index * 7 % 5) / 8 }}s"></i>{% endfor %}</div>
+  <p class="announce-label">Next on stage</p>
+  <p class="announce-singer" id="announce-singer"></p>
+  <p class="announce-song"><b id="announce-song"></b><span id="announce-artist"></span></p>
+</div>
+
+<div id="top-container" class="overlay">
+  <div id="now-playing" class="strip" style="display: none">
+    <span class="strip-tag">On stage</span>
+    <div class="strip-text">
+      <div><b id="now-playing-singer"></b> <b id="now-playing-key" class="song-key" style="display: none"></b>
+        <span class="timestamp"><span id="current">0:00</span><span id="duration"></span></span></div>
+      <div class="strip-song"><span id="now-playing-song"></span> <span id="now-playing-artist" class="strip-artist"></span></div>
+    </div>
+  </div>
+  <div id="up-next" class="strip is-next" style="display: none">
+    <span class="strip-tag">Next</span>
+    <div class="strip-text">
+      <div><b id="up-next-singer"></b></div>
+      <div class="strip-song"><span id="up-next-song"></span> <span id="up-next-artist" class="strip-artist"></span></div>
+    </div>
+  </div>
+</div>
+<div id="song-progress"><span></span></div>
+
+<div id="logo-container">
+  <div>
+    <img class="logo" src="{{ url_for('images.logo') }}" alt="logo"
+      {% if hide_logo %}style="display: none"{% endif %} />
+    {% set session_name = active_session_name() %}
+    <div id="session-name" class="stage-text"
+      {% if hide_session_name or not session_name %}style="display: none"{% endif %}>{{ session_name or '' }}</div>
+  </div>
+</div>
+
+<div id="ap-container" class="overlay">
+  <div id="clock" class="stage-text is-size-4" style="display: none;"></div>
+</div>
+
+<div id="bottom-container" class="overlay{% if wifi.visible %} with-wifi{% endif %}">
+  <div id="guest-wifi" class="join-card"{% if not wifi.visible %} style="display: none"{% endif %}>
+    <div class="join-title"><span class="join-step">1</span> Join the Wi-Fi</div>
+    {% if wifi.visible %}
+    <img src="{{ url_for('images.wifi_qrcode') }}" alt="Guest Wi-Fi QR code" />
+    <div class="join-detail">Network: <b>{{ wifi.network.ssid }}</b></div>
+    {% if wifi.shown_password %}<div class="join-detail join-extra">Password: <b>{{ wifi.shown_password }}</b></div>{% endif %}
+    {% endif %}
+  </div>
+  <div id="bottom-right">
+    <div id="qr-code" class="join-card"{% if hide_url %} style="display: none"{% endif %}>
+      <div class="join-title"><span class="join-step">2</span> Pick a song</div>
+      <img class="join-qr" src="{{ url_for('images.qrcode') }}" alt="Song page QR code" />
+      <div class="join-detail">Or type: <b class="join-url">{{ url.split("://")[-1] }}</b></div>
+    </div>
+  </div>
+</div>
+
+<div id="video-container" class="video-container">
+  <video id="video" poster="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=" disableRemotePlayback playsinline webkit-playsinline style="width: 100%; height: 100%; object-fit: contain;">
+    <source id="video-source" src="" />
+  </video>
+</div>
+
+<div id="bg-video-container" class="video-container">
+  <video id="bg-video" poster="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=" disableRemotePlayback playsinline webkit-playsinline muted loop style="object-fit: cover">
+    <source id="bg-video-source" type="video/mp4" src="" />
+  </video>
+</div>
+
+<div id="permissions-modal" class="modal">
+  <div class="modal-background"></div>
+  <div class="modal-content p-3" id="permissions-modal-content" >
+    <p>
+      {# MSG: Prompt for interaction in order to enable video autoplay. #} {%
+      trans %}Due to limitations with browser permissions, you must interact
+      with the page once before it allows autoplay of videos. BehmKaraoke will not
+      play otherwise. Click the button below to
+      <a onClick="handleConfirmation()">confirm</a>.{% endtrans %}
+    </p>
+    <div class="has-text-centered mt-4">
+      <button
+        id="permissions-button"
+        class="button is-large"
+        style="margin-top: 10px"
+        onClick="handleConfirmation()"
+      >
+        {# MSG: Button to confirm to enable video autoplay. #}
+        {% trans %}Confirm{% endtrans %}
+      </button>
+    </div>
+  </div>
+</div>
+
+{% if window == "main" %}
+<aside id="panel">
+  <button id="panel-tab" aria-controls="panel" aria-expanded="false"><span>Controls</span></button>
+  <iframe title="Controls" src="{{ url_for('console.console') }}"></iframe>
+</aside>
+{% endif %}
+
+<div
+  id="splash-notification"
+  class="overlay"
+  role="status"
+></div>
+
+<audio id="background-music">
+  <source src="" type="audio/mpeg">
+</audio>
+
+
+<script src="{{  url_for('static', filename='hls-1.6.15.min.js') }}"></script>
+
+<style>
+  html {
+    overflow-y: hidden;
+  }
+  body {
+    background-color: black;
+  }
+  #ap-container {
+    position: absolute;
+    top: 0;
+    left: 0;
+    padding: 18px 24px;
+  }
+  /* One bar across the top: who is singing on the left, who is next on the right.
+     The video starts below it, so it never covers a lyric. */
+  #top-container {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    display: flex;
+    align-items: flex-start;
+    gap: 16px;
+    padding: 4px;
+  }
+  .strip {
+    display: flex;
+    min-width: 0;
+    max-width: 50vw;
+    border-radius: 0.5em;
+    background: #170b33;
+    color: white;
+    /* On a 16:10 projector the bar then fits in the space a video leaves over. */
+    font-size: clamp(1rem, min(1.5vw, 2.4vh), 1.9rem);
+    line-height: 1.35;
+    overflow: hidden;
+    white-space: nowrap;
+  }
+  .strip-tag { flex: none; display: flex; align-items: center; padding: 0 0.8em; background: #ff2e88; font-weight: 800; }
+  .strip-text { min-width: 0; padding: 0.25em 0.9em 0.3em 0.7em; }
+  .strip-text > div { overflow: hidden; text-overflow: ellipsis; }
+  .strip b { font-weight: 800; }
+  .strip .song-key { margin-left: 0.4em; color: #3ff0ff; font-weight: 700; }
+  .strip .timestamp { margin-left: 0.5em; color: #9d8fd0; font-variant-numeric: tabular-nums; }
+  .strip-artist { margin-left: 0.3em; color: #b9a9e6; }
+  .strip.is-next { margin-left: auto; }
+  .is-next .strip-tag { background: #3ff0ff; color: #0b0620; }
+  #song-progress {
+    position: absolute;
+    z-index: 3;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 4px;
+    background: #170b33;
+    display: none;
+  }
+  #song-progress span { display: block; width: 0; height: 100%; background: linear-gradient(90deg, #3ff0ff, #ff2e88); }
+  .is-singing #song-progress { display: block; }
+
+  #announce {
+    position: absolute;
+    z-index: 2;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    /* The text sizes itself to the space the QR boxes and the controls leave. */
+    --wide: calc(100vw - var(--panel-width, 0px));
+    --tall: calc(100vh - var(--cards, 0px) - 6vh);
+    padding: 4vh calc(6vw + var(--panel-width, 0px)) calc(var(--cards, 0px) + 2vh) 6vw;
+    background: linear-gradient(115deg, #ff2e88 0%, #d81b8c 45%, #5b1fd1 100%);
+    color: white;
+    opacity: 0;
+    visibility: hidden;
+    transform: translateX(-4%);
+    transition: opacity 0.45s ease, transform 0.6s cubic-bezier(0.2, 0.8, 0.2, 1), visibility 0s 0.6s;
+  }
+  .announcing #announce { opacity: 1; visibility: visible; transform: none; transition-delay: 0s; }
+  .announcing #top-container, .announcing #song-progress { visibility: hidden; }
+  /* With the controls open, everything but the video keeps to the space beside them. */
+  .panel-open { --panel-width: min(480px, calc(100vw - 44px)); }
+  .panel-open #top-container { right: var(--panel-width); }
+  .panel-open #bottom-container, .panel-open #logo-container { width: calc(100% - var(--panel-width)); }
+  .announce-bars { position: absolute; right: 0; bottom: 0; display: flex; align-items: flex-end; gap: 1.2vw; width: 46vw; height: 78vh; opacity: 0.32; }
+  .announce-bars i { flex: 1; border-radius: 1vw 1vw 0 0; background: #170b33; transform-origin: bottom; animation: announce-bars 1s ease-in-out infinite alternate paused; }
+  .announcing .announce-bars i { animation-play-state: running; }
+  .announce-label, .announce-singer, .announce-song { position: relative; }
+  @keyframes announce-bars { from { transform: scaleY(0.45); } to { transform: scaleY(1); } }
+  .announce-label { font-size: min(calc(var(--wide) * 0.032), calc(var(--tall) * 0.11)); font-weight: 700; color: #170b33; }
+  .announce-singer { font-size: min(calc(var(--wide) * 0.13), calc(var(--tall) * 0.38)); font-weight: 800; line-height: 0.95; letter-spacing: -0.03em; overflow-wrap: anywhere; }
+  .announce-singer.is-long { font-size: min(calc(var(--wide) * 0.085), calc(var(--tall) * 0.24)); }
+  .announce-song { margin-top: 2vh; font-size: min(calc(var(--wide) * 0.034), calc(var(--tall) * 0.12)); line-height: 1.15; }
+  .announce-song span { margin-left: 0.5em; opacity: 0.8; }
+  @media (prefers-reduced-motion: reduce) { #announce { transition: none; transform: none; } .announce-bars i { animation: none; } }
+
+  #bottom-container {
+    position: absolute;
+    z-index: 1;
+    bottom: 0;
+    left: 0;
+    width: 100%;
+    padding: 6px;
+    display: flex;
+    justify-content: space-between;
+  }
+  /* Just above the line that shows how far the song is. */
+  .singing#bottom-container { padding-bottom: 9px; }
+  #bottom-right { display: flex; margin-left: auto; }
+  /* Flat blocks of the logo's two colors: cyan for the Wi-Fi, pink for the songs. */
+  .join-card {
+    --step: #3ff0ff;
+    --step-ink: #0b0620;
+    box-sizing: border-box;
+    width: 164px;
+    padding: 8px 6px;
+    border-radius: 10px;
+    background: var(--step);
+    color: var(--step-ink);
+    text-align: center;
+  }
+  #qr-code { --step: #ff2e88; --step-ink: white; }
+  .announcing #qr-code { --step: #170b33; }
+  .join-title {
+    margin-bottom: 6px;
+    font-size: 1.05rem;
+    font-weight: 800;
+    line-height: 1.2;
+  }
+  .join-step {
+    display: none;
+    width: 1.5em;
+    margin-right: 4px;
+    border-radius: 50%;
+    background: var(--step-ink);
+    color: var(--step);
+    line-height: 1.5em;
+  }
+  /* With only one code on screen there are no steps to number. */
+  .with-wifi .join-step { display: inline-block; }
+  .join-card img {
+    display: block;
+    width: 140px;
+    height: 140px;
+    margin: 0 auto 6px;
+    border-radius: 5px;
+    background: white;
+    image-rendering: pixelated;
+  }
+  .join-detail { font-size: 0.78rem; line-height: 1.35; overflow-wrap: anywhere; }
+  .join-detail b { display: inline-block; }
+  /* During a song only the codes stay, small, to keep clear of the lyrics. */
+  .singing .join-card { width: 96px; padding: 4px; border-radius: 8px; }
+  .singing .join-title { margin-bottom: 3px; font-size: 0.76rem; white-space: nowrap; }
+  .singing .join-card img { width: 88px; height: 88px; margin-bottom: 0; }
+  .singing .join-detail, .singing .join-step { display: none; }
+  .video-container {
+    position: absolute;
+    z-index: 2;
+    top: 0;
+    width: 100vw;
+    height: 100vh;
+    background-color: black;
+    display: flex;
+    align-items: center;
+  }
+  .is-singing #video-container { top: var(--bar, 0px); height: calc(100vh - var(--bar, 0px)); }
+  #bg-video-container {
+    z-index: 0;
+    width: 100vw;
+    height: 100vh;
+  }
+  video {
+    height: 100%;
+    width: 100%;
+    object-fit: contain;
+  }
+  body {
+    background-color: black;
+  }
+  .fw-fh-container {
+    height: 100vh;
+    width: 100vw;
+  }
+  #logo-container {
+    position: absolute;
+    z-index: 1;
+    display: flex;
+    width: 100vw;
+    height: 100vh;
+    align-items: center;
+    justify-content: center;
+  }
+  /* The wrapper is only as wide as its widest child, so a session name wider
+     than the logo leaves the logo against its left edge. Stacking centres both
+     against each other, whichever of the two is the wider. */
+  #logo-container > div {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+  }
+  /* Between the waves on both sides, and as big as they leave room for. */
+  #logo-container img.logo { width: min(48vw, 108vh); max-width: none; }
+  /* Reads as the event title under the logo, so it carries no label. */
+  #session-name {
+    margin-top: 18px;
+    color: white;
+    font-size: 2rem;
+    font-weight: 300;
+    letter-spacing: 0.18em;
+    text-align: center;
+    text-transform: uppercase;
+    overflow-wrap: anywhere;
+  }
+  #clock {
+    text-align: left;
+    line-height: 1;
+    margin-bottom: 10px;
+  }
+  /* The host's controls, pulled in over the right of the performer screen. */
+  #panel {
+    position: absolute;
+    z-index: 6;
+    top: 0;
+    right: 0;
+    width: min(480px, calc(100vw - 44px));
+    height: 100vh;
+    background: #160b30;
+    box-shadow: 0 0 40px rgba(0, 0, 0, 0.8);
+    transform: translateX(100%);
+    transition: transform 0.25s ease;
+  }
+  .panel-open #panel { transform: none; }
+  #panel iframe { width: 100%; height: 100%; border: 0; visibility: hidden; transition: visibility 0.25s; }
+  .panel-open #panel iframe { visibility: visible; }
+  #panel-tab {
+    position: absolute;
+    top: 50%;
+    right: 100%;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 18px 9px;
+    border: 0;
+    border-radius: 12px 0 0 12px;
+    background: #3ff0ff;
+    color: #0b0620;
+    font: inherit;
+    font-weight: 800;
+    writing-mode: vertical-rl;
+    transform: translateY(-50%);
+    cursor: pointer;
+    transition: opacity 0.3s;
+  }
+  /* Out of the singer's way, but still there to touch. */
+  body:not(.panel-open):not(.pointer-active) #panel-tab { opacity: 0.55; }
+  .visible {
+    visibility: visible;
+    opacity: 1;
+    transition: opacity 0.5s linear;
+  }
+  .hidden {
+    visibility: hidden;
+    opacity: 0;
+    transition: visibility 0s 0.5s, opacity 0.5s linear;
+  }
+  .overlay {
+    z-index: 3 !important;
+  }
+  .stage-text { color: white; font-weight: 700; }
+  #splash-notification {
+    position: absolute;
+    bottom: 14px;
+    left: 0;
+    right: var(--panel-width, 0px);
+    width: fit-content;
+    max-width: calc(100vw - var(--panel-width, 0px) - 460px);
+    margin: 0 auto;
+    padding: 4px 14px;
+    border-radius: 99px;
+    background: rgb(23 11 51 / 0.82);
+    color: #e4dcfb;
+    font-size: 0.9rem;
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    opacity: 0;
+    visibility: hidden;
+    transition: opacity 0.3s, visibility 0.3s;
+  }
+  #splash-notification.is-shown { opacity: 1; visibility: visible; }
+  #splash-notification.is-problem { color: #ff9cc6; }
+  /* Too narrow to sit between the QR boxes: go just above them. */
+  @media (max-width: 760px) { #splash-notification { bottom: calc(var(--cards, 0px) + 4px); max-width: 90vw; } }
+  @media (max-width: 1240px) {
+    .panel-open #splash-notification { bottom: calc(var(--cards, 0px) + 4px); max-width: calc((100vw - var(--panel-width)) * 0.9); }
+  }
+  #permissions-modal-content { border-radius: 14px; background: #241148; color: white; }
+  #permissions-modal-content a { color: #3ff0ff; }
+  #permissions-button { border: 0; background: #3ff0ff; color: #04211f; font-weight: 700; }
+  #permissions-button:hover { background: #7ceff7;
+  }
+</style>
+
+{% endblock %}

@@ -1,0 +1,6 @@
+{% if is_transpose_enabled %}<button id="live-key" class="wide" hidden>Key</button>{% endif %}
+<span class="key-live" id="key-live" hidden>
+  <button data-key-step="-1" aria-label="Lower the key">&minus;</button>
+  <output id="live-key-value">Key</output>
+  <button data-key-step="1" aria-label="Raise the key">+</button>
+</span>

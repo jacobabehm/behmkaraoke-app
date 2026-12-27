@@ -1,0 +1,19 @@
+{# A row of links between the pages, or tabs, of one section. `items` holds
+   (label, url, is_current) triples. #}
+{% macro subnav(label, items) %}
+<nav class="subnav" aria-label="{{ label }}">
+  {% for text, url, current in items %}
+  <a href="{{ url }}"{% if current %} aria-current="page"{% endif %}>{{ text }}</a>
+  {% endfor %}
+</nav>
+{% endmacro %}
+
+{% macro history_nav(current, host) %}
+{# Guests only have the one page, so there is nothing to switch between. #}
+{% if host %}
+{{ subnav("History", [
+  ("Songs sung", url_for("sessions.history"), current == "history"),
+  ("Sessions", url_for("sessions.sessions"), current == "sessions"),
+]) }}
+{% endif %}
+{% endmacro %}

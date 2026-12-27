@@ -1,0 +1,35 @@
+{% extends 'base.html' %} {% block content %}
+<script src="{{ url_for('static', filename='js/sortable-1.15.6.min.js') }}"></script>
+<div class="live">
+  <section class="live-now">
+    <div class="deck">
+      <div class="stage" id="stage"></div>
+      <div class="transport" id="transport">
+        <button data-play="restart" aria-label="Restart"><i class="icon-to-start"></i></button>
+        <button data-play="pause" class="play" aria-label="Pause"><i class="icon-pause"></i></button>
+        <button data-play="skip" aria-label="Skip"><i class="icon-to-end"></i></button>
+        <span id="stage-time"></span>
+        {% include 'partials/stage_key.html' %}
+      </div>
+      <label class="volume"><i class="icon-volume-up"></i><span class="is-sr-only">Volume</span>
+        <input id="volume" type="range" min="0" max="1" step="0.025" value="{{ volume }}" /></label>
+      {% include 'partials/guide_vocal.html' %}
+    </div>
+    {% include 'partials/downloads.html' %}
+  </section>
+  <section class="live-queue">
+    <div id="notices">{% include 'partials/notices.html' %}</div>
+    <div class="lineup-head"><h2>Lineup</h2><a class="button is-primary" href="{{ url_for('files.browse') }}"><i class="icon-plus"></i>&nbsp;Add a song</a></div>
+    <ol class="queue-list" id="queue-list"></ol>
+    <div class="queue-tools">
+      <button class="button" id="add-random">Add 3 random songs</button>
+      <button class="button" id="clear-queue">Clear lineup</button>
+    </div>
+  </section>
+</div>
+{% include 'partials/key_dialog.html' %}
+<script src="{{ url_for('static', filename='js/console.js') }}"></script>
+<script>
+  HostConsole.init({ canTranspose: {{ is_transpose_enabled | tojson }} });
+</script>
+{% endblock %}

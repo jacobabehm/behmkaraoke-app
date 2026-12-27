@@ -1,0 +1,25 @@
+{# What Live asks or warns about. Fetched again every few seconds by console.js. #}
+{% if missing_sound %}
+<a class="notice" href="{{ url_for('info.info', tab='screens') }}"><b>{{ missing_sound }} isn't connected.</b> The sound is using this computer's normal output.</a>
+{% endif %}
+{% if displays %}
+<div class="notice">
+  <p><b>Show performer screen on another display?</b></p>
+  <div class="notice-actions">
+    {% for display in displays %}<button class="button is-primary" data-display="{{ display.id }}">{{ display.label }}</button>{% endfor %}
+    <button class="button" data-display="off">No</button>
+  </div>
+</div>
+{% endif %}
+{% if wifi %}
+<div class="notice" id="wifi-ask" data-network="{{ wifi.network.uuid }}">
+  <p><b>Help guests join {{ wifi.network.ssid }}?</b> Puts a Wi-Fi code on the performer screen.</p>
+  <div class="notice-actions">
+    <button class="button is-primary" data-wifi="password">Yes, show it</button>
+    <button class="button" data-wifi="off">No</button>
+  </div>
+</div>
+{% endif %}
+{% if not admin_password_set %}
+<a class="notice is-quiet" href="{{ url_for('info.info', tab='general') }}"><b>Guests can use these controls too.</b> Set a host PIN to keep them to yourself.</a>
+{% endif %}

@@ -1,0 +1,415 @@
+{% extends 'base.html' %} {% block scripts %}
+	<script>
+		$(function () {
+			$(".user-preference-input").change(function() {
+				let val = $(this).val();
+				let pref = $(this).attr("data-pref");
+				let startVal = $(this).attr("data-start-value");
+				let $this = $(this);
+
+				if (val == startVal) return;
+
+				let timeoutId = setTimeout(function() {
+					$this.attr("data-start-value", val);
+
+					if (pref == "volume") {
+						val = val / 100;
+					}
+					changePreferences(pref, val);
+				}, 1000);
+
+				// If the user changes the value again before the daly expires, cancel the timeout
+				$(this).one("change", function() {
+					clearTimeout(timeoutId);
+				});
+			})
+			$(".user-preference-checkbox").click(function() {
+				// data-inverted: the switch reads "show it", the stored setting "hide it".
+				let on = $(this).is(":checked") !== this.hasAttribute("data-inverted");
+				let val = on ? "True" : "False";
+				let pref = $(this).attr("data-pref");
+
+				changePreferences(pref, val);
+			})
+
+			function changePreferences(pref, val) {
+				$.post("{{ url_for('preferences.change_preferences') }}", {
+					"pref": pref,
+					"val": val
+				})
+				.done(function(data) {
+					if (data[0]) showNotification(data[1], "is-success");
+					else showNotification(data[1], "is-danger")
+				});
+			}
+
+			function askThenGo(selector, question, detail, button) {
+				$(selector).click(function (e) {
+					e.preventDefault();
+					var href = this.href;
+					askFirst(question, detail, button, function () { window.postNavigate(href); });
+				});
+			}
+			$("#restart-app").click(function () {
+				askFirst("Restart BehmKaraoke?", this.dataset.detail, "Restart", function () {
+					$.post("{{ url_for('admin.restart_app') }}")
+						.done(function () { showNotification("Restarting. This page comes back by itself.", "is-warning"); })
+						.fail(function (xhr) { showNotification((xhr.responseJSON || {}).error || "That did not work.", "is-danger"); });
+				});
+			});
+			askThenGo("#clear-preferences-link", "Put every setting back to its default?", "", "Reset settings");
+			askThenGo("#update-ytdl-link", "Update the YouTube downloader now?", "Songs that are downloading may fail.", "Update");
+
+		// Shared SocketIO connection (used by mic controls and library sync)
+		if (typeof window.socket === 'undefined') {
+			window.socket = io({ path: window.pikaraokeConfig.socketioPath });
+		}
+
+		// Fetch system stats asynchronously
+			$.getJSON("{{ url_for('info.get_system_stats') }}", function(data) {
+				if (data.error) {
+					console.error("Error fetching stats:", data.error);
+					return;
+				}
+				$("#system-cpu").text(data.cpu);
+				$("#system-disk").text(data.disk);
+				$("#system-memory").text(data.memory);
+			}).fail(function() {
+				console.error("Failed to fetch system stats");
+			});
+
+			// Song library stats
+			$.getJSON("{{ url_for('admin.library_stats') }}", function(data) {
+				if (!data.error) {
+					$("#library-song-count").text(data.song_count);
+				}
+			});
+
+			// Sync Now button
+			$("#sync-library-btn").click(function() {
+				var $btn = $(this);
+				$btn.addClass("is-loading").prop("disabled", true);
+				$.post("{{ url_for('admin.sync_library') }}", function(data) {
+					if (data.status !== "already_syncing") return;
+					// stays disabled -- sync_finished will re-enable
+				}).fail(function() {
+					$btn.removeClass("is-loading").prop("disabled", false);
+				});
+			});
+
+			$("#reset-history-btn").click(function() {
+				askFirst("Erase all history?", "Every session and every song sung is deleted for good.", "Erase history", function () {
+					$.ajax({
+						url: "{{ url_for('sessions_api.reset_history') }}?scope=all",
+						type: "DELETE"
+					}).done(function() {
+						// {# MSG: Notification shown once the play history has been erased. #}
+						showNotification({{ _('Play history erased') | tojson }}, "is-success");
+					});
+				});
+			});
+
+			// SocketIO: manage Sync Now button state
+			window.socket.on("sync_started", function() {
+				$("#sync-library-btn").addClass("is-loading").prop("disabled", true);
+			});
+			window.socket.on("sync_finished", function() {
+				$("#sync-library-btn").removeClass("is-loading").prop("disabled", false);
+				$.getJSON("{{ url_for('admin.library_stats') }}", function(data) {
+					if (!data.error) $("#library-song-count").text(data.song_count);
+				});
+				showNotification({{ _('Library sync complete') | tojson }}, "is-success");
+			});
+		});
+	</script>
+{% endblock %}
+
+{% macro toggle(pref, label, on, inverted=False, help='') %}
+<label class="setting">
+  <span class="setting-text"><b>{{ label }}</b>{% if help %}<small>{{ help }}</small>{% endif %}</span>
+  <input id="pref-{{ pref }}" type="checkbox" role="switch" class="user-preference-checkbox switch" data-pref="{{ pref }}"{% if inverted %} data-inverted{% endif %}{% if on != inverted %} checked{% endif %} />
+</label>
+{% endmacro %}
+
+{% macro number(pref, label, value, min, max, step=1, help='') %}
+<label class="setting">
+  <span class="setting-text"><b>{{ label }}</b>{% if help %}<small>{{ help }}</small>{% endif %}</span>
+  <input id="pref-{{ pref }}" class="user-preference-input input" type="number" min="{{ min }}" max="{{ max }}" step="{{ step }}" data-pref="{{ pref }}" data-start-value="{{ value }}" value="{{ value }}" />
+</label>
+{% endmacro %}
+
+{% macro choice(pref, label, value, options, help='') %}
+<label class="setting">
+  <span class="setting-text"><b>{{ label }}</b>{% if help %}<small>{{ help }}</small>{% endif %}</span>
+  <span class="select"><select id="pref-{{ pref }}" class="user-preference-input" data-pref="{{ pref }}" data-start-value="{{ value }}">
+    {% for key, name in options %}
+    <option value="{{ key }}"{% if key == value %} selected{% endif %}>{{ name }}</option>
+    {% endfor %}
+  </select></span>
+</label>
+{% endmacro %}
+
+{% block subnav %}{% if admin %}
+{% import 'partials/subnav.html' as nav with context %}
+{% set ns = namespace(items=[]) %}
+{% for key, name in tabs.items() %}{% set ns.items = ns.items + [(name, url_for('info.info', tab=key), key == tab)] %}{% endfor %}
+{{ nav.subnav("Settings", ns.items) }}
+{% endif %}{% endblock %}
+
+{% block content %}
+{% if not admin %}
+<div class="narrow">
+  <p>Settings are for whoever is running the night.</p>
+  {% include 'partials/host_login.html' %}
+</div>
+
+{% elif tab == 'screens' %}
+<div class="settings">
+  <section class="panel-card">
+    <h2>Second display</h2>
+    <label class="setting">
+      <span class="setting-text"><b>Show performer screen on</b><small id="second-note"></small></span>
+      <span class="select"><select id="second-display"></select></span>
+    </label>
+    <p><button class="button is-small" id="second-reopen" hidden>Open it again</button></p>
+  </section>
+  <section class="panel-card">
+    <h2>Sound</h2>
+    {% if on_windows %}
+    <p class="muted">Choose where the sound plays in Windows: click the speaker by the clock, then the arrow next to the volume.</p>
+    {% else %}
+    <label class="setting">
+      <span class="setting-text"><b>Sound plays through</b><small id="sound-note"></small></span>
+      <span class="select"><select id="sound-output"></select></span>
+    </label>
+    <p><button class="button is-small" id="sound-test">Test</button></p>
+    {% endif %}
+  </section>
+  <section class="panel-card">
+    <h2>On the performer screen</h2>
+    {{ toggle('hide_url', _('Song page QR code'), hide_url, True) }}
+    {{ toggle('hide_logo', _('Logo'), hide_logo, True) }}
+    {{ toggle('hide_session_name', _('Session name'), hide_session_name, True) }}
+    {{ toggle('show_splash_clock', _('Clock'), show_splash_clock) }}
+    {{ toggle('hide_notifications', _('Notifications'), hide_notifications, True) }}
+    {{ toggle('hide_overlay', _('Text over the video'), hide_overlay, True, help='The singer, who is next, and both QR codes.') }}
+  </section>
+</div>
+
+{% elif tab == 'music' %}
+<div class="settings">
+  <section class="panel-card">
+    <h2>Background and music</h2>
+    <p class="muted">What the performer screen shows and plays while nobody is singing.</p>
+    <div class="console-form" id="idle-form">
+      <label>Background <select class="input" data-idle="background"></select></label>
+      <label>Music <select class="input" data-idle="music"></select></label>
+      <audio id="idle-listen" controls preload="none" hidden></audio>
+      <label>Music volume <input type="range" id="idle-volume" min="0" max="1" step="0.05" value="{{ bg_music_volume }}" /></label>
+      <label>Add your own song (MP3) or background (MP4)
+        <input type="file" id="idle-file" accept=".mp3,.m4a,.ogg,.mp4" /></label>
+      <div class="queue-tools" id="idle-remove"></div>
+    </div>
+    <p class="muted" id="idle-note" role="status"></p>
+    <p class="muted">Built-in music by Kevin MacLeod (<a href="https://incompetech.com" target="_blank" rel="noopener">incompetech.com</a>), licensed under <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>.</p>
+  </section>
+  {% if not on_windows %}
+  <section class="panel-card">
+    <h2>Spotify</h2>
+    <p class="muted">Plays a playlist between singers instead of the music above, and pauses when a song starts.</p>
+    <form class="console-form" id="hold-form">
+      <label>Playlist link
+        <input class="input" name="link" placeholder="https://open.spotify.com/playlist/..." autocomplete="off" /></label>
+      <label class="check"><input type="checkbox" name="enabled" /> Play when nobody is singing</label>
+      <button class="button is-primary">Save</button>
+    </form>
+    <p id="hold-track" class="muted"></p>
+    <div class="queue-tools" id="hold-controls">
+      <button class="button is-small" data-hold="play">Play</button>
+      <button class="button is-small" data-hold="pause">Pause</button>
+      <button class="button is-small" data-hold="next">Next track</button>
+    </div>
+  </section>
+  {% endif %}
+  <section class="panel-card">
+    <h2>Changing singers</h2>
+    {{ number('splash_delay', _('Pause before the next song'), splash_delay, 0, 99, help='Seconds, so the next singer can reach the mic.') }}
+  </section>
+</div>
+
+{% elif tab == 'guests' %}
+<div class="settings">
+  <section class="panel-card">
+    <h2>Guest Wi-Fi</h2>
+    {% if not wifi.network %}
+    <p class="muted">This computer is not on Wi-Fi. When it is, guests can be shown a code to join the same network.</p>
+    {% elif not wifi.network.shareable %}
+    <p class="muted">This computer is on <b>{{ wifi.network.ssid }}</b>, which phones can't join from a code.</p>
+    {% elif not can_share_wifi %}
+    <p class="muted">Change this on the karaoke computer, or set a host PIN first.</p>
+    {% else %}
+    <p class="muted">This computer is on <b>{{ wifi.network.ssid }}</b>. These choices are remembered for this network only.</p>
+    <div id="wifi-show" data-network="{{ wifi.network.uuid }}">
+      <label class="setting">
+        <span class="setting-text"><b>Show guests how to join</b><small>A code on the performer screen that phones scan.</small></span>
+        <input type="checkbox" role="switch" class="switch" name="code"{% if wifi.visible %} checked{% endif %} />
+      </label>
+      <label class="setting">
+        <span class="setting-text"><b>Show the password too</b><small>For anyone who can't scan the code. The code holds the password either way.</small></span>
+        <input type="checkbox" role="switch" class="switch" name="password"{% if wifi.choice != 'code' %} checked{% endif %}{% if not wifi.visible %} disabled{% endif %} />
+      </label>
+    </div>
+    {% endif %}
+  </section>
+  <section class="panel-card">
+    <h2>Song page</h2>
+    <p class="muted">Guests scan this, or type the address, to pick songs from their phone.</p>
+    <div class="share">
+      <img src="{{ url_for('images.qrcode') }}" width="160" height="160" alt="Song page QR code" />
+      <b>{{ url }}</b>
+    </div>
+  </section>
+  <section class="panel-card">
+    <h2>Taking turns</h2>
+    {{ toggle('enable_fair_queue', _('Take turns between singers'), enable_fair_queue, help='Nobody sings twice before others who are waiting.') }}
+    {{ number('limit_user_songs_by', _('Songs each singer can have waiting'), limit_user_songs_by, 0, 99, help='0 means no limit.') }}
+  </section>
+</div>
+
+{% elif tab == 'songs' %}
+<div class="settings">
+  <section class="panel-card">
+    <h2>Library</h2>
+    <p><strong id="library-song-count">...</strong> songs</p>
+    <button id="sync-library-btn" class="button is-primary">Check for new files</button>
+    <p class="muted">Use this after copying songs into the folder yourself.</p>
+  </section>
+  <section class="panel-card">
+    <h2>YouTube</h2>
+    <p class="muted">Keep your songs in a playlist on your own channel. Every computer with this link downloads the ones it's missing, each time BehmKaraoke starts.</p>
+    <form class="console-form" id="youtube-form">
+      <label>Playlist link
+        <input class="input" name="link" placeholder="https://www.youtube.com/playlist?list=..." autocomplete="off" /></label>
+      <p class="muted">Set the playlist and its videos to Unlisted. Private ones can't be downloaded.</p>
+      <button class="button is-primary">Save</button>
+      <button type="button" class="button" id="youtube-check" hidden>Check now</button>
+    </form>
+    <p id="youtube-note" class="muted" role="status"></p>
+  </section>
+  <section class="panel-card">
+    <h2>Downloads and lists</h2>
+    {{ toggle('high_quality', _('Download high quality videos'), high_quality, help='Sharper, but slower to download.') }}
+    {{ toggle('enable_title_tidy', _('Tidy up YouTube titles'), enable_title_tidy, help='Removes words like "Karaoke Version HD".') }}
+    {{ toggle('enable_folder_browsing', _('Browse by folder'), enable_folder_browsing, help='For a library sorted into subfolders.') }}
+    <label class="setting">
+      <span class="setting-text"><b>{{ _('Songs per page') }}</b></span>
+      <span class="select"><select id="pref-browse-per-page" class="user-preference-input" data-pref="browse_results_per_page" data-start-value="{{ browse_results_per_page }}">
+        {% for n in per_page_options %}
+        <option value="{{ n }}"{% if browse_results_per_page == n %} selected{% endif %}>{{ n }}</option>
+        {% endfor %}
+      </select></span>
+    </label>
+  </section>
+  <section class="panel-card">
+    <h2>Renaming</h2>
+    {{ choice('suggestion_name_order', _('Suggested name order'), suggestion_name_order, [('artist_title', _('Artist - Title')), ('title_artist', _('Title - Artist'))]) }}
+    {{ choice('itunes_search_country', _('iTunes search country'), itunes_search_country, itunes_countries.items()) }}
+    <a class="button" href="{{ url_for('batch_song_renamer.browse') }}">Rename many songs</a>
+  </section>
+  <section class="panel-card">
+    <h2>Play history</h2>
+    <p class="muted">Deletes every session and every play on record. This cannot be undone.</p>
+    <button id="reset-history-btn" class="button is-danger">Reset all history</button>
+  </section>
+</div>
+
+{% elif tab == 'playback' %}
+<div class="settings">
+  <section class="panel-card">
+    <h2>Sound</h2>
+    {{ number('volume', _('Starting volume'), volume, 0, 100, 5, help='0 to 100. Change it during a song on the Live page.') }}
+    {{ toggle('normalize_audio', _('Even out loud and quiet songs'), normalize_audio) }}
+    {{ number('avsync', _('Lyrics out of step with the music'), avsync, -10, 10, 0.1, help='Seconds. Below 0 plays the sound earlier, above 0 later.') }}
+  </section>
+  <section class="panel-card">
+    <h2>Video</h2>
+    {{ toggle('complete_transcode_before_play', _('Convert the whole video first'), complete_transcode_before_play, help='Fixes videos that will not play. Songs start more slowly.') }}
+    {{ toggle('cdg_pixel_scaling', _('Sharper CDG graphics'), cdg_pixel_scaling, help='Uses more of the processor.') }}
+    {{ number('buffer_size', _('Buffer size'), buffer_size, 0, 9999, help='Kilobytes to prepare before a song starts.') }}
+  </section>
+</div>
+
+{% elif tab == 'general' %}
+<div class="settings">
+  <section class="panel-card">
+    <h2>Host PIN</h2>
+    <p class="muted">{% if admin_password_set %}Phones need it to use the controls. This computer never does.{% else %}Until you set one, any guest can skip songs or change these settings.{% endif %}</p>
+    <form class="console-form" action="{{ url_for('admin.set_admin_password') }}" method="post">
+      <label>New PIN, 4 digits <input type="text" name="admin_password" class="input pin-input" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" title="4 digits" autocomplete="off" required /></label>
+      <button class="button is-primary">{{ 'Change PIN' if admin_password_set else 'Set PIN' }}</button>
+    </form>
+    {% if admin_password_set %}
+    <div class="queue-tools">
+      <form action="{{ url_for('admin.set_admin_password') }}" method="post">
+        <input type="hidden" name="admin_password" value="" />
+        <button class="button is-danger">Remove PIN</button>
+      </form>
+    </div>
+    {% endif %}
+  </section>
+  <section class="panel-card">
+    <h2>Sleep</h2>
+    {% if keep_awake_unsupported %}
+    <p class="muted">Keeping this computer awake is not available here.</p>
+    {% else %}
+    {{ toggle('keep_awake', _('Keep this computer awake'), keep_awake, help='While BehmKaraoke is running.') }}
+    {% endif %}
+  </section>
+  <section class="panel-card">
+    <h2>Backup</h2>
+    <p class="muted">Singers, favorites with their keys, history, settings and your homemade songs, for a new computer. Passwords and the host PIN stay out.</p>
+    <div class="queue-tools">
+      <a class="button" href="{{ url_for('console.download_backup') }}" download>Save a backup</a>
+    </div>
+    <div class="console-form">
+      <label>Restore a backup <input type="file" id="backup-file" accept=".zip" /></label>
+    </div>
+    <p id="backup-note" class="muted" role="status"></p>
+  </section>
+  <section class="panel-card">
+    <h2>YouTube downloader</h2>
+    <p class="muted">If searches or downloads stop working, updating yt-dlp usually fixes it. Installed: {{ youtubedl_version }}</p>
+    <a id="update-ytdl-link" class="button" href="{{ url_for('admin.update_ytdl') }}">Update yt-dlp</a>
+  </section>
+  <section class="panel-card">
+    <h2>About</h2>
+    <dl class="facts">
+      <dt>BehmKaraoke</dt><dd>{{ pikaraoke_version }}, based on <a href="https://github.com/vicwomg/pikaraoke" target="_blank" rel="noopener">PiKaraoke</a> by Vic Wong</dd>
+      <dt>System</dt><dd>{{ platform }}, {{ os_version }}</dd>
+      <dt>FFmpeg</dt><dd>{{ ffmpeg_version }}{% if not is_transpose_enabled %} (no key changes: lib-rubberband is missing){% endif %}</dd>
+      <dt>Processor</dt><dd id="system-cpu">...</dd>
+      <dt>Memory</dt><dd id="system-memory">...</dd>
+      <dt>Disk</dt><dd id="system-disk">...</dd>
+    </dl>
+  </section>
+  {% if can_restart %}
+  {% set job = maker_job() %}
+  <section class="panel-card">
+    <h2>If something is stuck</h2>
+    <p class="muted">Closes BehmKaraoke and opens it again. The queue stays.</p>
+    <button id="restart-app" class="button" data-detail="The current song starts over.{% if job and job.state == 'working' %} The song being made is lost.{% endif %}">Restart BehmKaraoke</button>
+  </section>
+  {% endif %}
+  <section class="panel-card">
+    <h2>Start over</h2>
+    <p class="muted">Puts the settings back to their defaults. The host PIN, songs, favorites and history stay.</p>
+    <a id="clear-preferences-link" class="button is-danger" href="{{ url_for('preferences.clear_preferences') }}">Reset all settings</a>
+  </section>
+</div>
+{% endif %}
+
+{% if admin %}
+<script src="{{ url_for('static', filename='js/setup.js') }}"></script>
+<script>HostSetup.init({ shuffle: {{ shuffle | tojson }} });</script>
+{% endif %}
+{% endblock %}

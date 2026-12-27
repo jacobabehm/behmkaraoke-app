@@ -1,0 +1,18 @@
+{% extends 'base.html' %} {% block content %}
+<section class="deck">
+  <div class="stage" id="stage"></div>
+  <div class="transport"><span id="stage-time"></span>{% include 'partials/stage_key.html' %}</div>
+  {% include 'partials/guide_vocal.html' %}
+</section>
+<div class="lineup-head"><h2>Lineup</h2><a class="button is-primary" href="{{ url_for('files.browse') }}"><i class="icon-plus"></i>&nbsp;Add a song</a></div>
+<ol class="queue-list" id="queue-list"></ol>
+{% include 'partials/key_dialog.html' %}
+{% include 'partials/downloads.html' %}
+<script>
+  QueueView.init({
+    host: {{ admin | tojson }},
+    manage: false,
+    canTranspose: {{ is_transpose_enabled | tojson }},
+  });
+</script>
+{% endblock %}

@@ -1,0 +1,483 @@
+{# The YouTube half of the Songs search. Library matches always render above it. #}
+<style>
+	/* --- Search result list ---------------------------------- */
+	ul.search_result_items {
+		list-style: none;
+		padding: 0;
+		margin: 0;
+	}
+	ul.search_result_items li {
+		display: flex;
+		flex-direction: column;
+		align-items: stretch;
+		gap: 0.75rem;
+		padding: 0.75rem;
+	}
+	@media screen and (min-width: 768px) {
+		ul.search_result_items li {
+			flex-direction: row;
+			align-items: center;
+		}
+	}
+
+	/* Thumbnail: full width on mobile, fixed 200px on desktop */
+	#search-results .img-wrapper {
+		position: relative;
+		cursor: pointer;
+		width: 100%;
+		flex-shrink: 0;
+	}
+	@media screen and (min-width: 768px) {
+		#search-results .img-wrapper {
+			width: 200px;
+		}
+	}
+	#search-results .img-frame {
+		position: relative;
+		overflow: hidden;
+		aspect-ratio: 16 / 9;
+	}
+	#search-results .img-wrapper img {
+		display: block;
+		width: 100%;
+		height: 100%;
+		object-fit: cover;
+		transition: opacity 0.3s ease;
+	}
+
+	/* Stacked at every width, as it already rendered on mobile: side by side the
+	   two labels form a wide block that squeezes the title into a narrow column. */
+	.search_result_items_actions {
+		display: flex;
+		flex-direction: column;
+		align-items: stretch;
+		flex-shrink: 0;
+		gap: 0.5rem;
+	}
+
+	/* Meta: title fills space, button pinned right */
+	.search_result_items_meta {
+		display: flex;
+		align-items: center;
+		gap: 1rem;
+		flex: 1;
+		min-width: 0;
+		text-align: left;
+	}
+	.search_result_items_meta > div:first-child {
+		flex: 1;
+		min-width: 0;
+	}
+
+	#search-results .img-wrapper:hover img {
+		opacity: 0.7;
+		box-shadow: 0px 0px 3px 1px #878787;
+	}
+
+	/* Semi-transparent circle behind the play icon */
+	#search-results .img-wrapper::before {
+		content: "";
+		position: absolute;
+		top: 50%;
+		left: 50%;
+		transform: translate(-50%, -50%);
+		width: 80px;
+		height: 80px;
+		background-color: rgba(0, 0, 0, 0.6);
+		border-radius: 50%;
+		opacity: 0.7;
+		transition: opacity 0.3s ease;
+		pointer-events: none;
+		z-index: 1;
+	}
+
+	/* Fontello play icon overlay */
+	#search-results .img-wrapper::after {
+		font-family: "fontello";
+		content: "\e800";
+		position: absolute;
+		top: 50%;
+		left: 51%;
+		transform: translate(-50%, -50%);
+		font-size: 2rem;
+		color: white;
+		opacity: 0.9;
+		transition: all 0.3s ease;
+		text-shadow: 0 0 10px rgba(0, 0, 0, 0.8);
+		pointer-events: none;
+		z-index: 2;
+	}
+
+	/* Hover: full opacity and slight scale on desktop */
+	#search-results .img-wrapper:hover::before {
+		opacity: 1;
+	}
+
+	#search-results .img-wrapper:hover::after {
+		opacity: 1;
+		transform: translate(-50%, -50%) scale(1.2);
+	}
+
+	.video-container {
+		aspect-ratio: 16 / 9;
+		position: relative;
+	}
+	.video-container video {
+		width: 100%;
+		height: 100%;
+	}
+	/* Overlays the dead player so the modal keeps its shape. */
+	#modal-video-error {
+		position: absolute;
+		top: 50%;
+		left: 50%;
+		transform: translate(-50%, -50%);
+		max-width: 90%;
+		text-align: center;
+		z-index: 12;
+	}
+
+	.duration-badge,
+	.library-badge {
+		position: absolute;
+		background: rgba(0, 0, 0, 0.8);
+		color: #fff;
+		font-size: 0.75rem;
+		padding: 2px 4px;
+		border-radius: 3px;
+		pointer-events: none;
+		z-index: 3; /* above the play-icon overlays (z-index 1 and 2) */
+	}
+	.duration-badge {
+		bottom: 4px;
+		right: 4px;
+	}
+	.library-badge {
+		top: 4px;
+		left: 4px;
+		background: hsl(204, 71%, 39%);
+		font-weight: 600;
+	}
+
+	/* Loading overlay for the video preview modal.
+	   Bulma's is-loading only styles buttons/controls, not arbitrary divs,
+	   so we define the spinner here for .modal-content. */
+	.modal-content.is-loading {
+		position: relative;
+	}
+	.modal-content.is-loading::before {
+		content: "";
+		position: absolute;
+		inset: 0;
+		background: rgba(0, 0, 0, 0.6);
+		z-index: 10;
+	}
+	.modal-content.is-loading::after {
+		content: "";
+		position: absolute;
+		top: 50%;
+		left: 50%;
+		width: 2.5rem;
+		height: 2.5rem;
+		margin-top: -1.25rem;
+		margin-left: -1.25rem;
+		border: 3px solid rgba(255, 255, 255, 0.3);
+		border-top-color: #fff;
+		border-radius: 50%;
+		animation: spinAround 0.6s linear infinite;
+		z-index: 11;
+	}
+	@keyframes spinAround {
+		from { transform: rotate(0deg); }
+		to { transform: rotate(360deg); }
+	}
+</style>
+
+<section id="youtube-section" hidden>
+	<h2>On YouTube</h2>
+	<label class="checkbox"><input type="checkbox" id="include-non-karaoke" /> Include versions with the original singer</label>
+	<div id="youtube-results" aria-live="polite"></div>
+</section>
+		<div id="modal-js-example" class="modal">
+			<div class="modal-background"></div>
+			<div class="modal-content">
+				<div class="video-container">
+					<video id="modal-video" controls playsinline></video>
+					<iframe id="modal-embed" title="YouTube preview" allow="autoplay; encrypted-media; fullscreen" referrerpolicy="strict-origin-when-cross-origin" hidden></iframe>
+					<div id="modal-video-error" class="notification is-danger" style="display: none">
+						{% trans %}Preview unavailable for this video. Use the YouTube link on the result to watch it.{% endtrans %}
+					</div>
+				</div>
+			</div>
+			<button class="modal-close is-large" aria-label="close"></button>
+		</div>
+<script>
+	$(function () {
+		const RESULTS_URL = "{{ url_for('search.results') }}";
+		const input = document.getElementById("song-filter");
+		const section = document.getElementById("youtube-section");
+		const results = document.getElementById("youtube-results");
+		const nonKaraoke = document.getElementById("include-non-karaoke");
+		// Each search costs a slow request, so wait until typing has clearly stopped.
+		// Library matches do not wait for this.
+		const TYPING_PAUSE_MS = 1100;
+		const MIN_LENGTH = 3;
+		let shown = null;
+		let inflight = null;
+
+		function searchYoutube() {
+			const q = input.value.trim();
+			const wanted = q + "|" + nonKaraoke.checked;
+			if (wanted === shown) return;
+			if (inflight) inflight.abort();
+			inflight = null;
+			shown = wanted;
+			section.hidden = q.length < MIN_LENGTH;
+			if (section.hidden) return;
+			results.innerHTML = '<p class="empty-note">Searching YouTube...</p>';
+			const controller = new AbortController();
+			inflight = controller;
+			fetch(RESULTS_URL + "?" + new URLSearchParams({ q: q, non_karaoke: nonKaraoke.checked }),
+				{ signal: controller.signal })
+				.then((r) => {
+					if (!r.ok) throw new Error("YouTube search failed: " + r.status);
+					return r.text();
+				})
+				.then((html) => { if (inflight === controller) results.innerHTML = html; })
+				.catch((e) => {
+					if (e.name === "AbortError") return;
+					console.error(e);
+					shown = null;
+					results.innerHTML = '<p class="empty-note">YouTube search is not responding. Press Search to try again.</p>';
+				});
+		}
+
+		const afterPause = debounce(searchYoutube, TYPING_PAUSE_MS);
+		input.addEventListener("input", (e) => { if (!e.isComposing) afterPause(); });
+		input.addEventListener("compositionend", afterPause);
+		input.addEventListener("keydown", (e) => {
+			if (e.key !== "Enter" || e.isComposing) return;
+			// Drops the phone keyboard, which would cover the results.
+			input.blur();
+			searchYoutube();
+		});
+		$("#run-search").on("click", searchYoutube);
+		$("#youtube-results").on("click", "#show-set-aside", function () {
+			$("#search-results li").prop("hidden", false);
+			this.remove();
+		});
+		$("#clear-filter").on("click", searchYoutube);
+
+		nonKaraoke.checked = Cookies.get("include-non-karaoke") === "true";
+		nonKaraoke.addEventListener("change", () => {
+			Cookies.set("include-non-karaoke", nonKaraoke.checked, { expires: 365 });
+			searchYoutube();
+		});
+		if (input.value) searchYoutube();
+
+		// This POST only hands the song to the download worker, which runs yt-dlp
+		// afterwards, so no caller may report that the file has arrived. Completion
+		// comes back later on the song_downloaded socket event.
+		function requestDownload(songUrl, songTitle, singer, addToQueue, onSettled) {
+			$.ajax({
+				url: "{{ url_for('search.download') }}",
+				type: "POST",
+				contentType: "application/json",
+				data: JSON.stringify({
+					song_url: songUrl,
+					song_title: songTitle || "",
+					song_added_by: singer,
+					queue: addToQueue,
+				}),
+				success: function () { onSettled(true); },
+				error: function (xhr) {
+					showNotification((xhr.responseJSON || {}).error || "Could not add that song", "is-warning");
+					onSettled(false);
+				},
+			});
+		}
+
+		// Replaces the download choice for as long as the song is with the worker:
+		// the file does not exist yet, so downloading it again and queueing it are
+		// both invalid. The displaced markup is kept for restoreChoice.
+		function showPending($actions) {
+			if ($actions.data("choiceHtml") === undefined) {
+				$actions.data("choiceHtml", $actions.html());
+			}
+			$actions.html(
+				'<span class="button is-static search_result_items_pending">' +
+					'<span class="icon"><i class="icon-down-circled"></i></span>' +
+					// {# MSG: Status shown on a search result that has been requested but has not arrived yet. #}
+					'<span>{{ _("Adding...") | forceescape }}</span>' +
+				"</span>"
+			);
+		}
+
+		function restoreChoice($actions) {
+			const html = $actions.data("choiceHtml");
+			if (html !== undefined) {
+				$actions.html(html);
+			}
+		}
+
+		// Rewrites a row into the state the server renders for a song it already
+		// holds. The anchor needs no binding of its own: base.html delegates
+		// add-song-link clicks from the document and reads the path from data-song.
+		function showInLibrary($row, path) {
+			$row.find(".search_result_items_actions").html(
+				'<a class="button is-info add-song-link" href="#" data-song="' + encodeURIComponent(path) + '">' +
+					'<span class="icon"><i class="icon-list-add"></i></span>' +
+					// {# MSG: Button which adds an already-downloaded song to the queue. #}
+					'<span>{{ _("Add to queue") | forceescape }}</span>' +
+				"</a>"
+			);
+			const $frame = $row.find(".img-frame");
+			if (!$frame.find(".library-badge").length) {
+				// {# MSG: Badge on a YouTube search result marking a song that is already downloaded. #}
+				$frame.prepend('<span class="library-badge">{{ _("In library") | forceescape }}</span>');
+			}
+		}
+
+		// Delegated and scoped to the download class: rows for songs already in
+		// the library render an anchor instead of a button, and an unconditional
+		// querySelector("button") would throw on them. data-queue carries the
+		// intent, so "Add to queue" and "Save for later" share one handler.
+		$("#youtube-results").on("click", ".search_result_items_download", function () {
+			const item = this.closest("li");
+			const $actions = $(this).closest(".search_result_items_actions");
+			const addToQueue = Boolean(this.dataset.queue);
+			withSinger((singer) => {
+				showPending($actions);
+				requestDownload(
+					item.getAttribute("value"),
+					item.getAttribute("data-ytTitle"),
+					singer,
+					addToQueue,
+					function (accepted) {
+						if (!accepted) {
+							restoreChoice($actions);
+						}
+					}
+				);
+			});
+		});
+
+		// Unbound first: SPA navigation re-executes this script, so a plain bind
+		// would stack and rewrite the same row once per page visited.
+		window.socket.off("song_downloaded");
+		window.socket.on("song_downloaded", function (data) {
+			if (!data || !data.youtube_id) return;
+			const $row = $("#search-results li[data-ytID='" + data.youtube_id + "']");
+			if ($row.length) {
+				showInLibrary($row, data.path);
+			}
+		});
+
+		window.socket.off("download_stopped");
+		window.socket.on("download_stopped", function () {
+			// A failed download emits no song_downloaded, so a row still pending once
+			// the worker has drained is never getting its file. Hand the choice back.
+			$(".search_result_items_pending").each(function () {
+				restoreChoice($(this).closest(".search_result_items_actions"));
+			});
+		});
+
+		const previewModal = document.getElementById("modal-js-example");
+		const previewVideo = document.getElementById("modal-video");
+		const previewEmbed = document.getElementById("modal-embed");
+		const previewContent = previewModal.querySelector(".modal-content");
+		const previewCloseButton = previewModal.querySelector(".modal-close");
+		const previewError = document.getElementById("modal-video-error");
+
+		// Fetching a stream URL takes seconds, long enough to close the modal or click
+		// another thumbnail, so only the response for the preview on screen is applied.
+		let previewRequestId = 0;
+		let previewPageUrl = null;
+		let previewRetried = false;
+
+		// A refused stream is common enough that one silent re-request beats a failure,
+		// whether the server gave up or the browser could not play what it returned.
+		const retryOrFailPreview = function () {
+			if (!previewRetried) {
+				previewRetried = true;
+				previewContent.classList.add("is-loading");
+				requestPreview(previewPageUrl, previewRequestId);
+				return;
+			}
+			previewContent.classList.remove("is-loading");
+			previewError.style.display = "block";
+		};
+
+		const requestPreview = function (videoUrl, requestId) {
+			$.ajax({
+				url: "{{ url_for('search.preview') }}" + "?url=" + encodeURIComponent(videoUrl),
+				type: "get",
+				success: function (data) {
+					if (requestId !== previewRequestId) return;
+					previewEmbed.hidden = !data.embed_url;
+					previewVideo.hidden = !previewEmbed.hidden;
+					if (data.embed_url) {
+						previewContent.classList.remove("is-loading");
+						previewEmbed.src = data.embed_url;
+						return;
+					}
+					previewVideo.src = data.stream_url;
+					previewVideo.load();
+					previewVideo.play().catch(function () {});
+				},
+				error: function () {
+					if (requestId !== previewRequestId) return;
+					retryOrFailPreview();
+				},
+			});
+		};
+
+		// Registered once; clearing the spinner is idempotent.
+		previewVideo.addEventListener("playing", function () {
+			previewContent.classList.remove("is-loading");
+			previewError.style.display = "none";
+		});
+		previewVideo.addEventListener("error", function () {
+			// Detaching the source during teardown also fires error; ignore that.
+			if (!previewModal.classList.contains("is-active")) return;
+			retryOrFailPreview();
+		});
+
+		const closePreview = function () {
+			previewRequestId++;
+			previewModal.classList.remove("is-active");
+			previewContent.classList.remove("is-loading");
+			previewError.style.display = "none";
+			previewVideo.pause();
+			// Removing the page is the only way to silence an embedded player.
+			previewEmbed.removeAttribute("src");
+			previewEmbed.hidden = true;
+			// Detach rather than set src="", which resolves to the page URL and makes
+			// the browser fetch this HTML as media.
+			previewVideo.removeAttribute("src");
+			previewVideo.load();
+		};
+
+		previewCloseButton.onclick = closePreview;
+		previewModal.querySelector(".modal-background").onclick = closePreview;
+
+		$("#youtube-results").on("click", ".img-wrapper, .preview-btn", function () {
+			const videoUrl = $(this).closest("li").attr("value");
+			const requestId = ++previewRequestId;
+			previewPageUrl = videoUrl;
+			previewRetried = false;
+
+			previewModal.classList.add("is-active");
+			previewContent.classList.add("is-loading");
+			previewError.style.display = "none";
+			previewCloseButton.focus();
+
+			// Unlock autoplay on iOS: Safari only ties play() to a gesture when it is
+			// called in the handler. load() aborts this promise, so nothing chains to it.
+			previewVideo.play().catch(function () {});
+
+			requestPreview(videoUrl, requestId);
+		});
+	});
+
+</script>

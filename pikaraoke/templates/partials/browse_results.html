@@ -1,0 +1,42 @@
+{# Rendered standalone for filter keystrokes (?partial=1) and included by files.html
+   for a full page load. The filter input lives outside this fragment so a swap
+   never steals focus or the caret. The pager sits inside it, because filtering
+   changes the count and the number of pages. #}
+{% import 'partials/pager.html' as pager %}
+{% if q and not favorites_only %}<h2>In our library</h2>{% endif %}
+{% if total %}{{ pager.pager(page, per_page, total, page_href, size_options=per_page_options) }}{% endif %}
+<ul class="songs">
+	{% for song in songs %}
+	{% set display_name = filename_from_path(song) %}
+	{% set title, artist = song_parts(display_name) %}
+	{% set path = url_escape(song.encode('utf-8','surrogateescape')) %}
+	{% set key = saved.get(song) or 0 %}
+	{% set key_label = "Key +%d" % key if key > 0 else "Key −%d" % -key if key else "Key" %}
+	<li id="{{display_name[0].lower()}}">
+		<a class="add-song-link song-row" title="Add '{{display_name}}' to queue" href="#" data-song="{{path}}">
+			<span class="song-add"><i class="icon-plus"></i></span>
+			<span class="song-text"><b>{{title}}</b>{% if artist %}<small>{{artist}}</small>{% endif %}</span>
+		</a>
+		{% if favorites_only and can_transpose %}
+		<button class="key-pill{% if key %} is-set{% endif %}" data-fav-key="{{key}}" data-song="{{song}}" data-title="{{title}}">{{key_label}}</button>
+		{% elif key %}<span class="key-pill is-set">{{key_label}}</span>{% endif %}
+		<button class="favorite-btn" data-song="{{path}}" aria-pressed="{{ 'true' if song in saved else 'false' }}" aria-label="Favorite {{display_name}}">&#9829;</button>
+		{% if admin and not favorites_only %}
+		<a class="edit-button" href="{{url_for('files.edit_file')}}?song={{path}}&referrer={{url_escape(current_url)}}" title="Rename song"><i class="icon-pencil"></i></a>
+		{% endif %}
+	</li>
+	{% endfor %}
+</ul>
+{% if q and not total and not favorites_only %}
+<p class="empty-note">We don't have that one yet.</p>
+{% endif %}
+{% if favorites_only and not total %}
+<p class="empty-note">{% if q %}None of your favorites match that.{% else %}No favorites yet. Tap the heart next to any song to save it here.{% endif %}</p>
+{% endif %}
+
+{# The top pager always renders: it carries the count and the size control, which
+   are worth having even on a single page. This one exists only to save scrolling
+   back up, so it appears only when there is somewhere to scroll back up from. #}
+{% if total > per_page %}
+{{ pager.pager(page, per_page, total, page_href) }}
+{% endif %}

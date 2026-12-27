@@ -1,0 +1,17 @@
+{# Shared by the queue page and the console; driven by static/js/queue-view.js. #}
+<dialog id="key-dialog">
+  <h3 id="key-title"></h3>
+  <p class="muted">Lower it if the high notes are out of reach. 12 steps is a full octave.</p>
+  <p class="muted">Favorites remember their key. For any other song, it lasts for one performance.</p>
+  <div class="key-stepper">
+    <button class="button" data-step="-1" aria-label="Lower">&minus;</button>
+    <output id="key-value"></output>
+    <button class="button" data-step="1" aria-label="Higher">+</button>
+  </div>
+  <div class="dialog-actions">
+    <button class="button" data-key-reset>Original key</button>
+    <button class="button" data-key-cancel>Cancel</button>
+    <button class="button is-primary" data-key-save>Save</button>
+  </div>
+</dialog>
+<script src="{{ url_for('static', filename='js/queue-view.js') }}"></script>
