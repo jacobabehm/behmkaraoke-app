@@ -51,7 +51,7 @@ window.QueueView = (function () {
     stage.html(`
       <p class="stage-label"><span class="bars"><i></i><i></i><i></i><i></i></span>${now.is_paused ? "Paused" : "On stage"}</p>
       <p class="stage-singer">${escapeHtml(now.now_playing_user)}</p>
-      <div class="stage-line"><p class="stage-song"><b>${escapeHtml(now.song)}</b>${now.artist ? ` <span>${escapeHtml(now.artist)}</span>` : ""} ${key}</p>${heart(now.now_playing_file, now.song)}</div>
+      <div class="stage-line"><p class="stage-song"><b>${escapeHtml(now.song)}</b>${homemadeMark(now.homemade)}${now.artist ? ` <span>${escapeHtml(now.artist)}</span>` : ""} ${key}</p>${heart(now.now_playing_file, now.song)}</div>
       <div class="stage-progress"><span></span></div>`);
     renderPosition(now.now_playing_position);
   }
@@ -133,7 +133,7 @@ window.QueueView = (function () {
       <button class="button is-small" data-act="delete"><i class="icon-trash-empty"></i>&nbsp;Remove</button></div>` : "";
     return `<li data-index="${index}" class="${isMine(item) ? "is-mine" : ""}${index ? "" : " is-next"}">
       <span class="${options.manage ? "drag-handle" : ""}" ${options.manage ? 'title="Drag to reorder"' : ""}>${avatar(item.user)}</span>
-      <div class="queue-text">${index ? "" : "<em>Next up</em>"}<b>${escapeHtml(item.user)}</b><span>${escapeHtml(item.song)}${item.artist ? ` &middot; ${escapeHtml(item.artist)}` : ""}</span></div>
+      <div class="queue-text">${index ? "" : "<em>Next up</em>"}<b>${escapeHtml(item.user)}</b><span>${escapeHtml(item.song)}${homemadeMark(item.homemade)}${item.artist ? ` &middot; ${escapeHtml(item.artist)}` : ""}</span></div>
       ${key}${heart(item.file, item.song)}${more}${manage}</li>`;
   }
 
@@ -157,15 +157,16 @@ window.QueueView = (function () {
   }
 
   function refresh() {
-    if (!document.getElementById("queue-list")) return;
-    $.when($.get(base + "/get_queue"), $.get(base + "/now_playing"), $.get(base + "/favorites/saved")).done((q, np, mine) => {
+    const list = document.getElementById("queue-list");
+    if (!list && !document.getElementById("stage")) return;
+    $.when(list ? $.get(base + "/get_queue") : ["[]"], $.get(base + "/now_playing"), $.get(base + "/favorites/saved")).done((q, np, mine) => {
       saved = mine[0];
       queue = JSON.parse(q[0]);
       now = JSON.parse(np[0]);
       renderStage();
       renderStageKey();
       renderGuide();
-      renderQueue();
+      if (list) renderQueue();
       if (options.onUpdate) options.onUpdate(now, queue);
     });
   }
@@ -214,9 +215,10 @@ window.QueueView = (function () {
   function init(opts) {
     options = opts;
     $("#queue-list").on("click", "[data-act]", onAction);
-    $("#key-live").on("click", "[data-key-step]", stepStageKey);
-    $("#guide-level").on("input", (e) => moveGuide(Number(e.target.value)));
-    $("#live-key").on("click", () =>
+    // The slim player outlives the page, so it is bound anew, not twice.
+    $("#key-live").off(".stage").on("click.stage", "[data-key-step]", stepStageKey);
+    $("#guide-level").off(".stage").on("input.stage", (e) => moveGuide(Number(e.target.value)));
+    $("#live-key").off(".stage").on("click.stage", () =>
       openKeyDialog(`${now.song} (restarts the song)`, now.now_playing_transpose,
         (n) => { if (n !== now.now_playing_transpose) post("/transpose/" + n); }));
     $(function () {

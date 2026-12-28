@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import logging
 import math
 import os
 
@@ -11,18 +10,11 @@ from flask import flash, jsonify, redirect, render_template, request, url_for
 from flask_smorest import Blueprint
 from marshmallow import Schema, fields, validate
 
-from pikaraoke.constants import ITUNES_COUNTRIES, MAX_SEMITONES, per_page_options
-from pikaraoke.karaoke import SongInUseError
+from pikaraoke.constants import MAX_SEMITONES, per_page_options
 from pikaraoke.lib.current_app import device_singer, get_karaoke_instance, get_site_name, is_admin
-from pikaraoke.lib.metadata_parser import youtube_id_suffix
-from pikaraoke.lib.song_manager import rename_collides
+from pikaraoke.lib.karaoke_maker import is_homemade
 
 _ = flask_babel.gettext
-
-# DB format values that have a matching icon in static/images/formats/
-_FORMAT_ICONS = {"mp4", "avi", "mkv", "mov", "webm", "cdg", "ass"}
-# Zipped CDG+MP3 packages are stored as "zip" in the DB but use the CDG icon
-_FORMAT_ALIASES = {"zip": "cdg"}
 
 # On the device, not in config.ini: one server serves every phone in the room,
 # so a browsing choice written server-side moves everyone's default.
@@ -42,18 +34,6 @@ def _results_per_page(server_default: int, options: list[int]) -> int:
     return chosen if chosen in options else server_default
 
 
-def _format_icon(song_path: str, db_format: str | None) -> str | None:
-    """Return the format icon filename (without extension) for a song, or None."""
-    if youtube_id_suffix(song_path):
-        return "youtube"
-    if db_format:
-        if db_format in _FORMAT_ICONS:
-            return db_format
-        if db_format in _FORMAT_ALIASES:
-            return _FORMAT_ALIASES[db_format]
-    return None
-
-
 files_bp = Blueprint("files", __name__)
 
 
@@ -70,13 +50,10 @@ class SongReferrerQuery(Schema):
     referrer = fields.String(metadata={"description": "URL to redirect back to"})
 
 
-class EditFileForm(Schema):
-    new_file_name = fields.String(
-        required=True, metadata={"description": "New filename (without extension)"}
-    )
-    old_file_name = fields.String(
-        required=True, metadata={"description": "Current full path of the song file"}
-    )
+class EditSongForm(Schema):
+    song = fields.String(required=True, metadata={"description": "Path to the song file"})
+    title = fields.String(required=True, validate=validate.Regexp(r".*\S"))
+    artist = fields.String(load_default="")
     referrer = fields.String(metadata={"description": "URL to redirect back to after editing"})
 
 
@@ -182,17 +159,24 @@ def browse():
     folder = request.args.get("folder", "") if in_folders else ""
     if folder not in folder_tree:
         folder = ""
-    scope = folder if in_folders else None
+
+    if in_folders:
+        in_scope = k.song_manager.songs_in_folder(folder)
+    else:
+        in_scope = list(k.song_manager.songs)
+    sort = request.args.get("sort")
+    sort = sort if sort in ("artist", "date") else "title"
+    # The A-Z bar follows the names the list is in order of.
+    letters_by = "artist" if sort == "artist" else "title"
+    initials = {song: k.song_names.initial(song, letters_by) for song in in_scope}
 
     # A text query and a letter jump are two different intents, so q wins.
     if q:
-        available_songs = k.song_manager.search(q, folder=scope)
+        available_songs = k.song_names.matching(in_scope, q)
     elif letter:
-        available_songs = k.song_manager.songs_by_letter(letter, folder=scope)
-    elif in_folders:
-        available_songs = k.song_manager.songs_in_folder(folder)
+        available_songs = [song for song in in_scope if initials[song] == letter.lower()]
     else:
-        available_songs = k.song_manager.songs
+        available_songs = in_scope
 
     saved = k.favorites.keys_for(device_singer())
     if favorites_only:
@@ -201,13 +185,10 @@ def browse():
     # Filtering stays above the date sort so getmtime() only stats the filtered
     # songs -- on a USB or SMB mounted library that is the difference between
     # ~50 stats and ~2000, and gevent does not yield during filesystem I/O.
-    if request.args.get("sort") == "date":
-        songs = sorted(available_songs, key=lambda x: os.path.getmtime(x))
-        songs.reverse()
-        sort_order = "Date"
+    if sort == "date":
+        songs = sorted(available_songs, key=os.path.getmtime, reverse=True)
     else:
-        songs = available_songs
-        sort_order = "Alphabetical"
+        songs = k.song_names.ordered(available_songs, sort)
 
     size_options = per_page_options(k.browse_results_per_page)
     results_per_page = _results_per_page(k.browse_results_per_page, size_options)
@@ -260,19 +241,20 @@ def browse():
         "total": total,
         "skip": start_index,
         "page_href": page_href,
-        "sort_order": sort_order,
+        "sort": sort,
         "site_title": site_name,
         "letter": letter,
         # Scoped, not filtered: the alpha bar sits outside the swapped fragment, so
         # which letters it offers must not move as the user types.
-        "letters": k.song_manager.letters_with_songs(scope),
+        "letters": set(initials.values()),
         "q": q,
         # MSG: Title of the page listing the songs already on this machine.
         "title": "Favorites" if favorites_only else _("Songs"),
         "listing": request.endpoint,
         "favorites_only": favorites_only,
         "can_transpose": k.is_transpose_enabled,
-        "song_parts": k.song_names.parts,
+        "song_name": k.song_names.of,
+        "is_homemade": is_homemade,
         "saved": saved,
         "songs": songs[start_index : start_index + results_per_page],
         "admin": admin,
@@ -320,99 +302,41 @@ def delete_file(query):
     return redirect(referrer)
 
 
-def _render_edit_page(k, song_path: str, new_name: str, referrer: str, error: str | None = None):
-    """Render the rename page with `new_name` in the input and `error` above it."""
-    return render_template(
-        "edit.html",
-        site_title=get_site_name(),
-        # MSG: Title of the page where a song can be renamed.
-        title=_("Rename Song"),
-        song=song_path,
-        # What is on disk, which on a failed save is precisely what did not change.
-        raw_stem=k.song_manager.filename_from_path(song_path, tidy=False),
-        new_name=new_name,
-        format_icon=_format_icon(song_path, k.db.get_format(song_path)),
-        referrer=referrer,
-        itunes_countries=ITUNES_COUNTRIES,
-        itunes_search_country=k.preferences.get_or_default("itunes_search_country"),
-        error=error,
-    )
-
-
 @files_bp.route("/files/edit", methods=["GET"])
 @files_bp.arguments(SongReferrerQuery, location="query")
 def edit_file(query):
-    """Show the song rename page."""
+    """Show the page where the host corrects a song's title and artist."""
     k = get_karaoke_instance()
     song_path = query["song"]
     referrer = query.get("referrer") or url_for("files.browse")
     if not is_admin():
         flash(_("You don't have permission to rename songs"), "is-danger")
         return redirect(referrer)
-    if k.playback_controller.now_playing_filename == song_path:
-        # MSG: Message shown after trying to rename the song that is playing.
-        flash(_("This song is playing. Rename it when it finishes."), "is-danger")
-        return redirect(referrer)
-    raw_stem = k.song_manager.filename_from_path(song_path, tidy=False)
-    return _render_edit_page(k, song_path, raw_stem, referrer)
+    name = k.song_names.of(song_path)
+    return render_template(
+        "edit.html",
+        site_title=get_site_name(),
+        title="Edit song",
+        song=song_path,
+        file_name=os.path.basename(song_path),
+        song_title=name.title,
+        song_artist=name.artist,
+        artists=k.song_names.artists(),
+        referrer=referrer,
+    )
 
 
 @files_bp.route("/files/edit", methods=["POST"])
-@files_bp.arguments(EditFileForm, location="form")
-def rename_file(form):
-    """Process a song rename.
-
-    Redirects to the referrer only when the file actually moved; every refusal
-    re-renders the page with the submitted name, so nothing typed is lost.
-    """
+@files_bp.arguments(EditSongForm, location="form")
+def save_song_name(form):
+    """Store the title and artist the host typed."""
     k = get_karaoke_instance()
     referrer = form.get("referrer") or url_for("files.browse")
-    new_name = form["new_file_name"]
-    old_name = form["old_file_name"]
     if not is_admin():
         flash(_("You don't have permission to rename songs"), "is-danger")
-        return redirect(referrer)
-
-    if not new_name.strip():
-        # MSG: Message shown after saving the rename page with an empty name.
-        error = _("Enter a name for this song.")
-        return _render_edit_page(k, old_name, new_name, referrer, error)
-
-    if not os.path.isfile(old_name):
-        # MSG: Message shown when the song being renamed is gone from the library.
-        error = _(
-            "This song is no longer in the library. "
-            "It may have been renamed or deleted from another device."
-        )
-        return _render_edit_page(k, old_name, new_name, referrer, error)
-
-    new_name_full = new_name + youtube_id_suffix(old_name)
-    target = k.song_manager.rename_target(old_name, new_name_full)
-    # A song already named what you asked for is done, not a collision with itself.
-    if target == old_name:
-        return redirect(referrer)
-    if rename_collides(old_name, target):
-        # MSG: Message shown after trying to rename a song to a name already in use.
-        error = _("A song called '%s' already exists.") % os.path.basename(target)
-        return _render_edit_page(k, old_name, new_name, referrer, error)
-
-    try:
-        k.rename_song(old_name, new_name_full)
-    except SongInUseError:
-        # MSG: Message shown when the song being renamed started playing mid-edit.
-        error = _(
-            "This song started playing while you were editing it. Rename it when it finishes."
-        )
-        return _render_edit_page(k, old_name, new_name, referrer, error)
-    except OSError as e:
-        logging.error(f"Error renaming file: {e}")
-        # MSG: Message shown after a rename failed. Followed by the system error.
-        error = _("Error renaming file: %s") % e
-        return _render_edit_page(k, old_name, new_name, referrer, error)
-
-    flash(
-        # MSG: Message shown after renaming a file.
-        _("Renamed file: %s to %s") % (old_name, new_name_full),
-        "is-warning",
-    )
+    elif form["song"] not in k.song_manager.songs:
+        flash("That song is no longer in the library", "is-danger")
+    else:
+        k.song_names.edit(form["song"], form["title"], form["artist"])
+        flash("Saved", "is-success")
     return redirect(referrer)

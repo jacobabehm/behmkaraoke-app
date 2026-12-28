@@ -1,9 +1,7 @@
 """Tests for the browse route's filtering, sorting, and fragment rendering."""
 
-import contextlib
 import os
 import re
-from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -12,10 +10,10 @@ import werkzeug
 if not hasattr(werkzeug, "__version__"):
     werkzeug.__version__ = "3.0.0"
 
-from pikaraoke.karaoke import SongInUseError
 from pikaraoke.lib.events import EventSystem
-from pikaraoke.lib.metadata_parser import sanitize_filename
+from pikaraoke.lib.karaoke_database import KaraokeDatabase
 from pikaraoke.lib.song_manager import SongManager
+from pikaraoke.lib.song_names import SongNames
 from pikaraoke.routes.files import files_bp
 from tests.conftest import make_route_app
 
@@ -29,7 +27,6 @@ def app():
             ("/queue", "queue.queue"),
             ("/search", "search.search"),
             ("/info", "info.info"),
-            ("/batch", "batch_song_renamer.browse"),
         ],
     )
     # The rename route flashes, and flashing writes to the session.
@@ -59,12 +56,18 @@ def _alpha_bar(body):
 
 def _karaoke(app, songs, per_page, folders=True):
     """A karaoke stand-in whose song_manager is the real thing."""
-    sm = SongManager("/songs", db=MagicMock(), events=EventSystem(), get_title_tidy=lambda: False)
+    db = KaraokeDatabase(":memory:")
+    db.insert_songs([{"file_path": song, "youtube_id": None, "format": "mp4"} for song in songs])
+    sm = SongManager("/songs", db=db, events=EventSystem())
     sm.songs.update(songs)
     app.jinja_env.globals.update(filename_from_path=sm.display_name_from_path)
     k = MagicMock()
+    k.preferences.get_or_default.return_value = 0  # no limit on the space songs take
     k.favorites.keys_for.return_value = {}
-    k.song_names.parts = lambda name: (name, "")
+    k.song_names = SongNames(
+        db, sm, lookup=lambda query: None, spell=str, on_change=lambda path: None
+    )
+    sm.get_name = lambda path: str(k.song_names.of(path))
     k.song_manager = sm
     k.browse_results_per_page = per_page
     # Set explicitly: a bare MagicMock attribute is truthy, so leaving it out would
@@ -86,6 +89,15 @@ def _browse(
         patch("pikaraoke.routes.files.is_admin", return_value=admin),
     ):
         return client.get("/browse" + query)
+
+
+def test_only_the_host_gets_the_song_tabs_and_the_space_warning(client, app):
+    over_limit = app.jinja_env.globals["over_limit"] = MagicMock()
+    for over, admin in ((True, True), (False, True), (True, False)):
+        over_limit.return_value = over
+        body = _browse(client, app, ["/songs/Abba - Waterloo.mp4"], admin=admin).data.decode()
+        assert ("Make a version" in body) is admin
+        assert ("over the space limit" in body) is (over and admin)
 
 
 class TestFilter:
@@ -127,7 +139,7 @@ class TestFilter:
 
     def test_letter_still_filters_without_q(self, client, app):
         songs = ["/songs/Abba - Waterloo.mp4", "/songs/Queen - Bohemian Rhapsody.mp4"]
-        body = _browse(client, app, songs, "?letter=q").data.decode()
+        body = _browse(client, app, songs, "?letter=b").data.decode()
         assert "Bohemian" in body
         assert "Waterloo" not in body
 
@@ -195,7 +207,7 @@ class TestPagerBounds:
 class TestPerPageControl:
     """The size belongs to the device, so everyone is offered the dropdown."""
 
-    SONGS = [f"/songs/Song {i:02d}.mp4" for i in range(10)]
+    SONGS = [f"/songs/Song {i:02d}.mp4" for i in range(30)]
 
     def test_the_dropdown_is_offered_to_a_guest(self, client, app):
         """It was admin-only while the size was a server-wide preference."""
@@ -207,10 +219,15 @@ class TestPerPageControl:
         body = _browse(client, app, self.SONGS, per_page=70).data.decode()
         assert '<option value="70" selected>70</option>' in body
 
-    def test_only_the_top_pager_carries_it(self, client, app):
-        """Reaching the bottom of the page is the thing the control exists to avoid."""
+    def test_only_the_bottom_pager_carries_it(self, client, app):
+        """The line above the list is for the count and the order."""
         body = _browse(client, app, self.SONGS, per_page=25).data.decode()
         assert body.count('id="pager-per-page"') == 1
+        assert body.index('id="pager-per-page"') > body.index('class="songs"')
+
+    def test_a_list_shorter_than_every_size_does_without(self, client, app):
+        body = _browse(client, app, self.SONGS[:5], per_page=100).data.decode()
+        assert 'id="pager-per-page"' not in body
 
 
 class TestPerPageCookie:
@@ -273,8 +290,9 @@ class TestSortLinksPreserveTheFilter:
     def test_sort_links_carry_letter_when_no_query(self, client, app):
         body = _browse(client, app, self.SONGS, "?letter=a").data.decode()
         links = _sort_links(body)
-        assert set(links) == {"", "date"}
-        assert all("letter=a" in href for href in links.values())
+        assert "letter=a" in links[""] and "letter=a" in links["date"]
+        # An artist's letter is not the title's.
+        assert "letter=" not in links["artist"]
 
     def test_alpha_bar_links_stay_bare(self, client, app):
         """The A-Z bar is the one control that resets the filter."""
@@ -336,165 +354,6 @@ def _patched(k, admin=True):
         patch("pikaraoke.routes.files.get_site_name", return_value="BehmKaraoke"),
         patch("pikaraoke.routes.files.is_admin", return_value=admin),
     )
-
-
-def _post_rename(client, k, admin=True, **form):
-    """POST /files/edit with the given form fields."""
-    form = {"old_file_name": "/songs/Old.mp4", "new_file_name": "New", **form}
-    with contextlib.ExitStack() as stack:
-        for ctx in _patched(k, admin):
-            stack.enter_context(ctx)
-        return client.post("/files/edit", data=form)
-
-
-def _get_edit(client, k, song, admin=True):
-    with contextlib.ExitStack() as stack:
-        for ctx in _patched(k, admin):
-            stack.enter_context(ctx)
-        return client.get(f"/files/edit?song={song}&referrer=/queue")
-
-
-def _karaoke_for_rename(playing=None, queued=()):
-    """A karaoke stand-in answering only what the rename route asks it."""
-    k = MagicMock()
-    k.favorites.keys_for.return_value = {}
-    k.song_names.parts = lambda name: (name, "")
-    k.playback_controller.now_playing_filename = playing
-    k.queue_manager.is_song_in_queue.side_effect = lambda path: path in queued
-    k.is_song_in_use.side_effect = lambda path: path == playing or path in queued
-    k.db.get_format.return_value = None
-    k.song_manager.filename_from_path.side_effect = lambda path, tidy=True: Path(path).stem
-    k.song_manager.rename_target.side_effect = lambda path, name: str(
-        Path(path).parent / (sanitize_filename(name) + Path(path).suffix)
-    )
-    return k
-
-
-@pytest.fixture
-def existing_song(tmp_path):
-    song = tmp_path / "Old Name.mp4"
-    song.write_text("fake")
-    return song
-
-
-class TestRenamePermission:
-    def test_a_guest_renames_nothing(self, client, app):
-        """The flash used to fire and the rename proceed anyway."""
-        k = MagicMock()
-        k.favorites.keys_for.return_value = {}
-        k.song_names.parts = lambda name: (name, "")
-        response = _post_rename(client, k, admin=False, referrer="/queue")
-        assert response.status_code == 302
-        assert response.headers["Location"] == "/queue"
-        k.song_manager.rename.assert_not_called()  # pylint: disable=no-member
-
-
-class TestRenameThePlayingSong:
-    """On POSIX this renamed the file out from under FFmpeg and broke subtitles."""
-
-    def test_the_claimed_song_has_no_edit_page(self, client, app):
-        k = _karaoke_for_rename(playing="/songs/Old.mp4")
-        response = _get_edit(client, k, "/songs/Old.mp4")
-        assert response.status_code == 302
-        assert response.headers["Location"] == "/queue"
-
-    def test_a_queued_song_still_has_one(self, client, app):
-        """The feature: the queue is no longer what blocks a rename."""
-        k = _karaoke_for_rename(queued=["/songs/Old.mp4"])
-        response = _get_edit(client, k, "/songs/Old.mp4")
-        assert response.status_code == 200
-
-
-class TestRenameFailuresKeepYourWork:
-    """Only a rename that happened redirects; everything else re-renders."""
-
-    def _submit(self, client, k, song, new_file_name="New Name"):
-        return _post_rename(
-            client,
-            k,
-            old_file_name=str(song),
-            new_file_name=new_file_name,
-            referrer="/queue",
-        )
-
-    def test_a_successful_rename_redirects_to_the_referrer(self, client, app, existing_song):
-        k = _karaoke_for_rename()
-        response = self._submit(client, k, existing_song)
-        assert response.status_code == 302
-        assert response.headers["Location"] == "/queue"
-        k.rename_song.assert_called_once_with(str(existing_song), "New Name")
-
-    def test_a_blank_name_is_rejected(self, client, app, existing_song):
-        """It used to rename the song to '.mp4' and drop it out of the song list."""
-        k = _karaoke_for_rename()
-        response = self._submit(client, k, existing_song, new_file_name="   ")
-        assert response.status_code == 200
-        k.rename_song.assert_not_called()
-
-    def test_a_vanished_source_is_reported_before_the_rename(self, client, app):
-        k = _karaoke_for_rename()
-        response = self._submit(client, k, "/songs/Gone.mp4")
-        assert response.status_code == 200
-        assert "no longer in the library" in response.data.decode()
-        k.rename_song.assert_not_called()
-
-    def test_a_name_collision_is_reported(self, client, app, existing_song):
-        taken = existing_song.parent / "Taken.mp4"
-        taken.write_text("fake")
-        k = _karaoke_for_rename()
-        response = self._submit(client, k, existing_song, new_file_name="Taken")
-        assert response.status_code == 200
-        assert "already exists" in response.data.decode()
-        k.rename_song.assert_not_called()
-
-    def test_a_collision_only_visible_after_sanitizing_is_reported(
-        self, client, app, existing_song
-    ):
-        """'AC/DC' is written as 'AC-DC', which os.rename would have replaced in silence."""
-        (existing_song.parent / "AC-DC - Thunderstruck.mp4").write_text("fake")
-        k = _karaoke_for_rename()
-        response = self._submit(client, k, existing_song, new_file_name="AC/DC - Thunderstruck")
-        assert response.status_code == 200
-        assert "already exists" in response.data.decode()
-        k.rename_song.assert_not_called()
-
-    def test_changing_only_the_case_is_not_a_collision(self, client, app, existing_song):
-        """On NTFS and APFS the target 'exists' only because it is this very song."""
-        k = _karaoke_for_rename()
-        new_name = existing_song.stem.upper()
-        response = self._submit(client, k, existing_song, new_file_name=new_name)
-        assert response.status_code == 302
-        k.rename_song.assert_called_once_with(str(existing_song), new_name)
-
-    def test_saving_the_name_it_already_has_is_not_a_collision(self, client, app, existing_song):
-        """A song that already fits the naming convention is done, not in conflict with itself."""
-        k = _karaoke_for_rename()
-        response = self._submit(client, k, existing_song, new_file_name=existing_song.stem)
-        assert response.status_code == 302
-        assert response.headers["Location"] == "/queue"
-        k.rename_song.assert_not_called()
-
-    def test_a_song_claimed_mid_edit_is_reported(self, client, app, existing_song):
-        k = _karaoke_for_rename()
-        k.rename_song.side_effect = SongInUseError(str(existing_song))
-        response = self._submit(client, k, existing_song)
-        assert response.status_code == 200
-        assert "started playing while you were editing it" in response.data.decode()
-
-    def test_an_os_error_is_reported(self, client, app, existing_song):
-        k = _karaoke_for_rename()
-        k.rename_song.side_effect = OSError("disk on fire")
-        response = self._submit(client, k, existing_song)
-        assert response.status_code == 200
-        assert "disk on fire" in response.data.decode()
-
-    def test_a_refusal_keeps_the_typed_name_and_the_referrer(self, client, app, existing_song):
-        k = _karaoke_for_rename()
-        k.rename_song.side_effect = SongInUseError(str(existing_song))
-        response = self._submit(client, k, existing_song, new_file_name="Half Typed Name")
-        body = response.data.decode()
-        assert 'value="Half Typed Name"' in body
-        assert 'value="/queue"' in body
 
 
 # Nested library shared by the folder tests below. "Loose" sits at the top level,
@@ -567,13 +426,13 @@ class TestAlphaBarFollowsTheScope:
         linked, greyed = _alpha_bar(
             _browse(client, app, NESTED, "?view=folders&folder=Rock").data.decode()
         )
-        assert linked == {"b"}, "Bon Jovi is the only song sitting directly in Rock"
+        assert linked == {"l"}, "Livin' is the only song sitting directly in Rock"
         assert "h" in greyed, "Heavy Song is in Rock/Metal, which Rock does not list"
-        assert "a" in greyed, "Abba is in Pop"
+        assert "w" in greyed, "Waterloo is in Pop"
 
     def test_the_flat_view_offers_every_letter_in_the_library(self, client, app):
         linked, greyed = _alpha_bar(_browse(client, app, NESTED).data.decode())
-        assert {"a", "b", "h", "l"} <= linked
+        assert linked == {"h", "l", "w"}
         assert "z" in greyed
 
     def test_the_strip_always_carries_all_27_keys(self, client, app):
@@ -696,3 +555,46 @@ class TestFolderLanding:
         body = _browse(client, app, self.ONLY_FOLDERS, "?view=folders&q=zzz").data.decode()
         assert 'id="song-filter"' in body
         assert 'id="browse-results"' in body
+
+
+class TestEditingAName:
+    SONG = "/songs/Adele - Hello.mp4"
+
+    def _post(self, client, k, admin=True, **form):
+        with (
+            patch("pikaraoke.routes.files.get_karaoke_instance", return_value=k),
+            patch("pikaraoke.routes.files.is_admin", return_value=admin),
+        ):
+            return client.post(
+                "/files/edit", data={"song": self.SONG, "referrer": "/browse?page=2", **form}
+            )
+
+    def test_the_host_corrects_a_song(self, client, app):
+        k = _karaoke(app, [self.SONG], 10)
+        response = self._post(client, k, title="Hi", artist="Me")
+        assert response.location == "/browse?page=2"
+        assert k.song_names.of(self.SONG) == ("Hi", "Me")
+
+    def test_a_guest_or_an_empty_title_changes_nothing(self, client, app):
+        k = _karaoke(app, [self.SONG], 10)
+        self._post(client, k, admin=False, title="Hi")
+        assert self._post(client, k, title="  ").status_code == 422
+        assert k.song_names.of(self.SONG) == ("Hello", "Adele")
+
+    def test_a_song_that_is_gone_is_reported(self, client, app):
+        k = _karaoke(app, [], 10)
+        assert self._post(client, k, title="Hi").status_code == 302
+
+
+def test_the_list_can_go_by_artist(client, app):
+    songs = ["/songs/Zed - Apple.mp4", "/songs/The Abc - Zoo.mp4"]
+    body = _browse(client, app, songs, "?sort=artist").data.decode()
+    assert body.index("Zoo") < body.index("Apple")
+    assert _alpha_bar(body)[0] == {"a", "z"}
+    assert "sort=artist" in _sort_links(body)["artist"]
+
+
+def test_a_homemade_version_can_be_told_from_a_downloaded_one(client, app):
+    songs = ["/songs/Weezer - Hash Pipe.mp4", "/songs/Weezer - Hash Pipe (BehmKaraoke Version).mp4"]
+    body = _browse(client, app, songs, "?partial=1").data.decode()
+    assert body.count("homemade-mark") == 1

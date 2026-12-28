@@ -154,8 +154,12 @@ const playBGVideo = async (play) => {
   const bgVideoContainer = $('#bg-video-container');
 
   if (play) {
-    if (PikaraokeConfig.disableBgVideo) return;
     if (!autoplayConfirmed) return;
+    if (PikaraokeConfig.logoVisuals) {
+      if (await Visuals.idle(true)) return void bgVideoContainer.fadeIn(2000);
+      if (!shouldBackgroundMediaPlay()) return; // a song began meanwhile
+    }
+    if (PikaraokeConfig.disableBgVideo) return;
 
     if (isMediaPlaying(bgVideo)) return;
     $("#bg-video").attr("src", withBasePath(`/stream/bg_video?v=${Date.now()}`));
@@ -163,12 +167,15 @@ const playBGVideo = async (play) => {
     bgVideo.play().catch(() => console.log("Autoplay blocked (video)"));
     bgVideoContainer.fadeIn(2000);
   } else {
+    if (Visuals.isIdle()) bgVideoContainer.fadeOut(2000, () => { if (!logoVisualsWanted()) Visuals.idle(false); });
     if (bgVideo && isMediaPlaying(bgVideo)) {
       bgVideo.pause();
       bgVideoContainer.fadeOut(2000);
     }
   }
 }
+
+const logoVisualsWanted = () => shouldBackgroundMediaPlay() && PikaraokeConfig.logoVisuals;
 
 const shouldBackgroundMediaPlay = () => {
   return autoplayConfirmed &&
@@ -239,9 +246,11 @@ const applyGuestWifiUpdate = ({ visible }) => {
 
 // One screen makes the sound. The rest only show, or they would echo.
 const applySound = () => {
-  getVideoPlayer().muted = !isMaster;
+  // Visuals need to hear the song, also on a silent screen.
+  LiveKey.setAudible(isMaster);
+  getVideoPlayer().muted = !isMaster && !LiveKey.isConnected();
   getBackgroundMusicPlayer().muted = !isMaster;
-  getVideoPlayer().playbackRate = 1;
+  if (isMaster) getVideoPlayer().playbackRate = 1;
 };
 
 let canShiftKey = null;
@@ -275,10 +284,21 @@ const sizeCards = () => {
   document.body.style.setProperty("--cards", `${height}px`);
 };
 
+/** How much of the picture shows through the full controls. Their Settings page calls it too. */
+function setDrawerClear(percent) {
+  const panel = document.getElementById("panel");
+  if (!panel) return;
+  for (const el of [panel, panel.querySelector("iframe").contentDocument?.documentElement]) {
+    el?.style.setProperty("--clear", Number(percent));
+    el?.classList.toggle("is-clear", Number(percent) > 0);
+  }
+}
+
 // The video begins where the bar with the singers ends.
 const sizeBar = () => {
   const bar = document.querySelector("#top-container").getBoundingClientRect();
   document.body.style.setProperty("--bar", `${Math.ceil(bar.height)}px`);
+  document.body.style.setProperty("--bar-width", `${Math.ceil(bar.width)}px`);
 };
 
 const showAnnouncement = (on) => {
@@ -300,8 +320,32 @@ const announce = (np) => {
   showAnnouncement(true);
 };
 
+let shownSubtitles = null;
+
+/** Draw a subtitle file over the video. The lyrics of homemade songs come as one too. */
+const showSubtitles = (url, video) => {
+  url = url || null;
+  if (url === shownSubtitles) return;
+  shownSubtitles = url;
+  if (octopusInstance) {
+    octopusInstance.dispose();
+    octopusInstance = null;
+  }
+  if (!url) return;
+  try {
+    octopusInstance = drawSubtitles(video, url, withBasePath);
+    // Find the canvas created by SubtitlesOctopus (sibling of the video)
+    const canvas = video.parentNode.querySelector("canvas:not(#visuals)");
+    if (uiScale && canvas) {
+      canvas.style.transform = `scale(${uiScale})`;
+      canvas.style.transformOrigin = "bottom center";
+    }
+  } catch (e) { console.error(e); }
+};
+
 const handleNowPlayingUpdate = (np) => {
   nowPlaying = np;
+  MiniControls.update(np);
   renderGuestWifi();
   sizeCards();
   if (np.session_name !== sessionName) {
@@ -329,44 +373,19 @@ const handleNowPlayingUpdate = (np) => {
 
   const video = getVideoPlayer();
 
-  // Setup ASS subtitle file if found
-  const subtitleUrl = np.now_playing_subtitle_url;
-  if (octopusInstance) {
-    octopusInstance.dispose();
-    octopusInstance = null;
-  }
-  if (subtitleUrl && video) {
-    const options = {
-      video: video,
-      subUrl: subtitleUrl,
-      fonts: [
-        withBasePath("/static/fonts/LiberationSans-Regular.ttf"),
-        withBasePath("/static/fonts/DroidSansFallback.ttf"),
-      ],
-      debug: true,
-      workerUrl: withBasePath("/static/js/subtitles-octopus-worker.js")
-    };
-    try {
-      octopusInstance = new SubtitlesOctopus(options);
-      if (uiScale) {
-        // Find the canvas created by SubtitlesOctopus (sibling of the video)
-        const canvas = video.parentNode.querySelector('canvas');
-        if (canvas) {
-          canvas.style.transform = `scale(${uiScale})`;
-          canvas.style.transformOrigin = 'bottom center';
-        }
-      }
-    } catch (e) { console.error(e); }
-  }
+  showSubtitles(np.now_playing_url && np.now_playing_subtitle_url, video);
+  $("#video-container").toggleClass("has-live-lyrics", Boolean(np.now_playing_url && np.has_live_lyrics));
 
   if (np.now_playing_url) {
     LiveKey.set(video, np.now_playing_transpose - np.stream_transpose, np.now_playing_url !== currentVideoUrl, np.guide_level);
+    applySound();
   }
+  Visuals.show(np.now_playing_url && np.visual && np.visual.style, np.now_playing_url && np.now_playing_url.match(/(\d+)[^/]*$/)?.[1]);
 
   if (np.now_playing_url && np.now_playing_url !== currentVideoUrl) {
     currentVideoUrl = np.now_playing_url;
     $("#current").text(formatTime(0));
-    $("#song-progress span").css("width", 0);
+    $("#song-progress").css("width", 0);
     const streamUrl = np.now_playing_url;
     $("#video-source").attr("src", "");
     video.load();
@@ -436,7 +455,6 @@ const setupOverlayMenus = () => {
   if (PikaraokeConfig.hideOverlay) {
     $('#bottom-container').hide();
     $('#top-container').hide();
-    $('#song-progress').css('visibility', 'hidden');
   }
   const triggerInactivity = () => {
     mouseTimer = null;
@@ -465,14 +483,51 @@ const setupOverlayMenus = () => {
   triggerInactivity();
 }
 
+/** Lets the host pull the controls to any width, kept as a share of the window. */
+const setupPanelEdge = () => {
+  const edge = document.getElementById("panel-edge");
+  const resize = (share) => document.body.style.setProperty(
+    "--drawer", `clamp(min(360px, 100vw - 44px), ${share * 100}vw, min(85vw, 100vw - 44px))`);
+  let share = Number(localStorage.getItem("drawerShare"));
+  if (share) resize(share);
+  edge.addEventListener("pointerdown", (e) => {
+    // Captured, or the page inside the controls would swallow the pointer.
+    edge.setPointerCapture(e.pointerId);
+    edge.classList.add("is-dragged");
+  });
+  // Or the browser may start dragging selected text instead, and end the pull.
+  edge.addEventListener("mousedown", (e) => e.preventDefault());
+  edge.addEventListener("pointermove", (e) => {
+    if (!edge.hasPointerCapture(e.pointerId)) return;
+    share = 1 - e.clientX / innerWidth;
+    resize(share);
+  });
+  edge.addEventListener("lostpointercapture", () => {
+    edge.classList.remove("is-dragged");
+    if (share) localStorage.setItem("drawerShare", share);
+  });
+}
+
+const FORGET_PAGE_AFTER = 60 * 1000;
+
 /** The host's controls, which slide in from the side of the main window. */
 const setupPanel = () => {
   const panel = document.getElementById("panel");
   if (!panel) return;
   const frame = panel.querySelector("iframe");
-  const show = (open) => {
+  const live = frame.getAttribute("src");
+  let closedAt = 0;
+  /** Without a page, they are where they were left, or on Live after a while. */
+  const show = (open, page) => {
+    const wasOpen = document.body.classList.contains("panel-open");
+    if (open && !wasOpen) {
+      const forgotten = closedAt && Date.now() - closedAt > FORGET_PAGE_AFTER;
+      const to = page || (forgotten && frame.contentWindow.location.pathname !== live ? live : "");
+      if (to) frame.contentWindow.location.href = to;
+    }
+    if (!open && wasOpen) closedAt = Date.now();
     document.body.classList.toggle("panel-open", open);
-    $("#panel-tab").attr("aria-expanded", open).find("span").text(open ? "Hide" : "Controls");
+    MiniControls.fit();
     if (!open) window.focus();
   };
   const toggle = () => show(!document.body.classList.contains("panel-open"));
@@ -486,6 +541,8 @@ const setupPanel = () => {
   frame.addEventListener("load", () => frame.contentWindow.addEventListener("keydown", onKey));
   if (frame.contentDocument.readyState === "complete") frame.contentWindow.addEventListener("keydown", onKey);
   document.addEventListener("click", (e) => { if (!panel.contains(e.target)) show(false); });
+  setupPanelEdge();
+  MiniControls.init(document.getElementById("mini"), (page) => show(true, page && withBasePath(page)));
   show(true);
 }
 
@@ -514,8 +571,9 @@ const setupVideoPlayer = () => {
   });
   video.addEventListener("timeupdate", (e) => { 
     $("#current").text(formatTime(video.currentTime));
+    MiniControls.position(video.currentTime);
     const total = nowPlaying.now_playing_duration;
-    if (total) $("#song-progress span").css("width", `${Math.min(100, (100 * video.currentTime) / total)}%`);
+    if (total) $("#song-progress").css("width", `${Math.min(100, (100 * video.currentTime) / total)}%`);
   });
   $("#video source")[0].addEventListener("error", (e) => {
     if (isMediaPlaying(video)) {
@@ -536,6 +594,7 @@ const setupVideoPlayer = () => {
 const loadBgPlaylist = () => $.get(withBasePath("/bg_playlist"), (data) => { bg_playlist = data; });
 
 const applyIdleScreenUpdate = ({ music, background }) => {
+  Visuals.idle(false);
   PikaraokeConfig.disableBgMusic = !music;
   PikaraokeConfig.disableBgVideo = !background;
   const audio = getBackgroundMusicPlayer();
@@ -596,10 +655,19 @@ const PREFERENCE_EFFECTS = {
     PikaraokeConfig.showSplashClock = v;
     v ? startClock() : (stopClock(), $("#clock").hide());
   },
+  logo_visuals:        (v) => {
+    PikaraokeConfig.logoVisuals = v;
+    Visuals.idle(false);
+    $("#bg-video-container").stop(true).hide().css("opacity", "");
+    getBackgroundVideoPlayer().pause();
+    if (shouldBackgroundMediaPlay()) playBGVideo(true);
+  },
+  drawer_clear:        (v) => setDrawerClear(v),
+  quick_controls_clear: (v) => document.getElementById("mini")?.style.setProperty("--clear", Number(v)),
+  quick_controls:      (v) => { $("#mini").toggleClass("is-off", !v); MiniControls.fit(); },
   hide_overlay:        (v) => {
     PikaraokeConfig.hideOverlay = v;
     $("#bottom-container, #top-container").toggle(!v);
-    $("#song-progress").css("visibility", v ? "hidden" : "");
   },
   hide_url:            (v) => { $("#qr-code").toggle(!v); },
   hide_logo:           (v) => { $("#logo-container img.logo").toggle(!v); },
@@ -708,6 +776,7 @@ const setupSocketEvents = () => {
     }
   });
   socket.on("now_playing", handleNowPlayingUpdate);
+  socket.on("queue_update", MiniControls.showLineup);
   socket.on("guide_level", (level) => { nowPlaying.guide_level = level; LiveKey.setGuide(level); });
   socket.on("preferences_update", applyPreferenceUpdate);
   socket.on("idle_screen_update", applyIdleScreenUpdate);

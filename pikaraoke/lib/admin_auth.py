@@ -35,7 +35,7 @@ class AdminAuth:
         return self._get("session_token")
 
     def is_password_set(self) -> bool:
-        """True when admin mode is locked down. False means everyone is an admin."""
+        """Whether phones can log in as host. Without a PIN only this computer is one."""
         return bool(self._get("password_hash"))
 
     def set_password(self, password: str | None) -> None:

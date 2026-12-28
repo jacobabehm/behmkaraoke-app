@@ -11,6 +11,7 @@ from pikaraoke.lib.current_app import (
     get_karaoke_instance,
     is_admin,
 )
+from pikaraoke.lib.visuals import CHOICES
 
 _ = flask_babel.gettext
 
@@ -69,6 +70,18 @@ def transpose(semitones):
 def guide_vocal(level):
     """Set how loud the original singer is. A host's choice also counts for next time."""
     get_karaoke_instance().set_guide_level(min(100, level), remember=is_admin())
+    return jsonify(success=True)
+
+
+@controller_bp.route("/visual", methods=["POST"])
+def visual():
+    """Set what moves behind the current song's lyrics. Only the host may."""
+    choice = request.form.get("choice", "")
+    if not is_admin():
+        return jsonify(error="Unauthorized"), 403
+    if choice and choice not in CHOICES:
+        return jsonify(error="There is no such style"), 400
+    get_karaoke_instance().choose_visual(choice)
     return jsonify(success=True)
 
 

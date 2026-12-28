@@ -4,13 +4,14 @@ import os
 import time
 
 import flask_babel
-from flask import Response, make_response, request, send_file
+from flask import Response, jsonify, make_response, request, send_file
 from flask_smorest import Blueprint
 
 _ = flask_babel.gettext
 
 from pikaraoke.lib.current_app import get_karaoke_instance
 from pikaraoke.lib.file_resolver import FileResolver, get_tmp_dir
+from pikaraoke.lib.karaoke_maker import song_beats
 
 stream_bp = Blueprint("stream", __name__)
 
@@ -183,6 +184,10 @@ def stream_subtitle(id):
         original_file_path = k.playback_controller.now_playing_filename
         now_playing_url = k.playback_controller.now_playing_url
         if original_file_path and now_playing_url and id in now_playing_url:
+            words = k.playback_controller.timed_words
+            if words:
+                ass = k.subtitles(original_file_path, words)
+                return Response(ass, mimetype="text/plain", headers={"Cache-Control": "no-store"})
             fr = FileResolver(original_file_path)
             ass_file_path = fr.ass_file_path
             if ass_file_path and os.path.exists(ass_file_path):
@@ -196,3 +201,12 @@ def stream_subtitle(id):
         k.log_and_send(_("Failed to stream subtitle: ") + str(e), "danger")
         return Response("Subtitle streaming error.", status=500)
     return Response("Subtitle file not found for this stream ID.", status=404)
+
+
+@stream_bp.route("/beats/<id>")
+def stream_beats(id):
+    """When the beats of the current song fall, for the visuals behind its lyrics."""
+    playing = get_karaoke_instance().playback_controller
+    if not playing.now_playing_url or id not in playing.now_playing_url:
+        return jsonify([])
+    return jsonify(song_beats(playing.now_playing_filename))

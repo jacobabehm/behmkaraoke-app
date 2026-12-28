@@ -91,8 +91,8 @@
 		function buildParams(q) {
 			const params = scopeParams();
 			if (q) params.set("q", q);
-			// A user who chose ?sort=date and then typed has not asked to go back
-			// to alphabetical. page and letter are dropped: a new query is a new
+			// A user who chose an order and then typed has not asked to go back
+			// to the usual one. page and letter are dropped: a new query is a new
 			// result set, and q takes precedence over letter server-side anyway.
 			const sort = new URLSearchParams(window.location.search).get("sort");
 			if (sort) params.set("sort", sort);
@@ -210,21 +210,11 @@
 
 {% endblock %} {% block heading %}{{ title }}{% if letter %}<span id="letter-heading">: "{{ letter.upper() }}"</span>{% endif %}{% endblock %}
 
-{% block heading_action %}
-{% if admin and not favorites_only %}
-<div class="heading-links">
-<a class="button is-small" href="{{ url_for('console.make_page') }}"><i class="icon-mic-1"></i> Make a karaoke version</a>
-<a class="batch-edit-btn" href="{{ url_for('batch_song_renamer.browse')}}" title="Bulk rename"
-	><i class="icon icon-edit"></i>{# MSG: Button to open the batch song renamer page. #} {% trans %}Bulk rename{%
-	endtrans %}</a
->
-</div>
-{% endif %}
-{% endblock %}
+{% block subnav %}{% if admin and not favorites_only %}
+{% import 'partials/subnav.html' as nav %}{{ nav.library_nav("list") }}
+{% endif %}{% endblock %}
 
 {% block header %}
-{# MSG: Subtitle under the Songs heading, explaining that this page lists songs already downloaded. #}
-<p class="subtitle is-6">{% if favorites_only %}Saved under your name, on any phone. Each one remembers the key you sing it in.{% endif %}</p>
 <style>
 	#alpha-bar {
 		padding: 5px 10px;
@@ -233,8 +223,8 @@
 		position: sticky;
 		display: flex;
 		justify-content: space-between;
-		top: 3px;
-		z-index: 20;
+		top: calc(3px + var(--player, 0px));
+		z-index: 10;
 	}
 	/* Held in the layout rather than hidden, so the strip keeps the same 27 slots in
 	   every folder. Dim enough to read as unavailable, but still legible: it is the
@@ -258,11 +248,6 @@
 	   browsers that drop `anywhere` fall back to that custom.css rule. */
 	.break-word {
 		overflow-wrap: anywhere;
-	}
-
-	.batch-edit-btn {
-		font-size: 0.875rem;
-		white-space: nowrap;
 	}
 
 	/* The view toggle sits left, the sort toggle right. The left slot is rendered
@@ -329,9 +314,8 @@
    folders. An active filter keeps them all, so a query matching nothing can still
    be cleared. #}
 {% set folder_landing = view and not songs and not q and not letter %}
-{# The route reports the sort as a display string; the view toggle needs the param
-   back so that switching between flat and folder view keeps the chosen order. #}
-{% set sort_param = 'date' if sort_order == 'Date' else None %}
+{# Left out of links when it is the usual one. #}
+{% set sort_param = sort if sort != 'title' else None %}
 
 {% if breadcrumbs %}
 <nav class="breadcrumb is-small" aria-label="breadcrumbs">
@@ -387,11 +371,11 @@
    so the strip does not change shape as the user moves between folders. #}
 {% if not favorites_only and (not view or letters) %}
 <div id="alpha-bar" class="column is-full has-background-dark">
-	<a href="{{ url_for(listing, view=view or None, folder=folder or None) }}" title="Show all"
+	<a href="{{ url_for(listing, sort=sort_param, view=view or None, folder=folder or None) }}" title="Show all"
 		><i class="icon icon-list-bullet"></i
 	></a>
 	{% if 'numeric' in letters %}
-	<a href="{{ url_for(listing, letter='numeric', view=view or None, folder=folder or None) }}">#</a>
+	<a href="{{ url_for(listing, letter='numeric', sort=sort_param, view=view or None, folder=folder or None) }}">#</a>
 	{% else %}
 	<span class="alpha-empty">#</span>
 	{% endif %}
@@ -400,7 +384,7 @@
 	{% for alpha in ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l', 'm', 'n', 'o', 'p', 'q', 'r', 's', 't',
 	'u', 'v', 'w', 'x', 'y', 'z'] %}
 	{% if alpha in letters %}
-	<a href="{{ url_for(listing, letter=alpha, view=view or None, folder=folder or None) }}">{{alpha.upper()}}</a>
+	<a href="{{ url_for(listing, letter=alpha, sort=sort_param, view=view or None, folder=folder or None) }}">{{alpha.upper()}}</a>
 	{% else %}
 	{# A span, not a disabled link: an anchor with no href is still focusable, so a
 	   keyboard would tab through two dozen dead stops to reach the list. #}
@@ -429,6 +413,7 @@
    and each shows its options at once so the active one is visible without reading a
    sentence. Sorting and the view are orthogonal to filtering, so both carry the
    active query through -- the alpha bar above is the one control that clears it. #}
+<div class="browse-list">
 <div id="browse-controls">
 	<div class="buttons has-addons are-small">
 		{% if has_subfolders %}
@@ -446,18 +431,10 @@
 	</div>
 	<div class="buttons has-addons are-small">
 		{% if not folder_landing %}
-		{# Labels stay on one line: `trans` does not collapse whitespace, so a wrapped
-		   label bakes the newline and tabs into the msgid and any reindent breaks it. #}
-		<a class="button sort-link {% if sort_order == 'Alphabetical' %}is-info is-selected{% endif %}" data-sort=""
-			href="{{ url_for(listing, q=q or None, letter=letter or None, view=view or None, folder=folder or None) }}">
-			{# MSG: Button which changes how the songs are sorted so they become sorted by name. #}
-			{% trans %}A to Z{% endtrans %}
-		</a>
-		<a class="button sort-link {% if sort_order == 'Date' %}is-info is-selected{% endif %}" data-sort="date"
-			href="{{ url_for(listing, sort='date', q=q or None, letter=letter or None, view=view or None, folder=folder or None) }}">
-			{# MSG: Button which changes how the songs are sorted so they become sorted by date. #}
-			{% trans %}Newest{% endtrans %}
-		</a>
+		{% for value, label in [('', 'Title'), ('artist', 'Artist'), ('date', 'Newest')] %}
+		<a class="button sort-link {% if sort == (value or 'title') %}is-info is-selected{% endif %}" data-sort="{{ value }}"
+			href="{{ url_for(listing, sort=value or None, q=q or None, letter=letter if (value == 'artist') == (sort == 'artist') else None, view=view or None, folder=folder or None) }}">{{ label }}</a>
+		{% endfor %}
 		{% endif %}
 	</div>
 </div>
@@ -466,10 +443,10 @@
 {# The filter input sits outside this div, so a keystroke swap never takes the
    caret with it. #}
 <div id="browse-results">{% include 'partials/browse_results.html' %}</div>
-{% if not favorites_only %}{% include 'partials/youtube_search.html' %}{% endif %}
 {% endif %}
+</div>
+{% if not folder_landing and not favorites_only %}{% include 'partials/youtube_search.html' %}{% endif %}
 {% if favorites_only and can_transpose %}
-{% include 'partials/key_dialog.html' %}
 <script>
 	$(document).off("click.favkey").on("click.favkey", "[data-fav-key]", function () {
 		const button = $(this);

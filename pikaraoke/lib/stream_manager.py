@@ -7,7 +7,7 @@ import os
 import shutil
 import subprocess
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from queue import Queue
 from threading import Thread
 from typing import Any
@@ -15,6 +15,7 @@ from typing import Any
 from pikaraoke.lib.ffmpeg import build_ffmpeg_cmd
 from pikaraoke.lib.file_resolver import FileResolver, is_transcoding_required
 from pikaraoke.lib.guide_vocal import has_guide_vocal
+from pikaraoke.lib.karaoke_maker import timed_words
 from pikaraoke.lib.preference_manager import PreferenceManager
 from pikaraoke.lib.url_prefix import normalize_url_base_path
 
@@ -30,6 +31,7 @@ class PlaybackResult:
         duration: Video duration in seconds.
         error: Error message if playback failed.
         guide_vocal: Whether the stream carries a guide vocal the screen can mix in.
+        timed_words: The lines of a homemade song whose words the screen draws.
     """
 
     success: bool
@@ -38,6 +40,7 @@ class PlaybackResult:
     duration: int | None = None
     error: str | None = None
     guide_vocal: bool = False
+    timed_words: list[dict] = field(default_factory=list)
 
 
 def enqueue_output(out: Any, queue: Queue) -> None:
@@ -127,6 +130,9 @@ class StreamManager:
 
         logging.debug(f"Requires transcoding: {requires_transcoding}")
 
+        # The performer screen draws the words of these, and there is no picture to send.
+        words = timed_words(file_path)
+
         try:
             fr = FileResolver(file_path, streaming_format)
         except Exception as e:
@@ -148,13 +154,13 @@ class StreamManager:
             is_buffering_complete = True
         else:
             is_transcoding_complete, is_buffering_complete = self._transcode_file(
-                fr, semitones, is_hls, guide_vocal
+                fr, semitones, is_hls, guide_vocal, has_picture=not words
             )
 
         subtitle_url = None
-        if fr.ass_file_path:
+        if fr.ass_file_path or words:
             subtitle_url = self._with_base_path(f"/subtitle/{fr.stream_uid}")
-            logging.debug(f"Subtitle file found: {fr.ass_file_path}. URL: {subtitle_url}")
+            logging.debug(f"Subtitles found. URL: {subtitle_url}")
 
         # Check if the stream is ready to play
         if is_transcoding_complete or is_buffering_complete:
@@ -165,6 +171,7 @@ class StreamManager:
                 subtitle_url=subtitle_url,
                 duration=fr.duration,
                 guide_vocal=bool(guide_vocal),
+                timed_words=words,
             )
         else:
             error_message = _("Failed to prepare stream")
@@ -192,7 +199,12 @@ class StreamManager:
         return False
 
     def _transcode_file(
-        self, fr: FileResolver, semitones: int, is_hls: bool, guide_vocal: bool | None = None
+        self,
+        fr: FileResolver,
+        semitones: int,
+        is_hls: bool,
+        guide_vocal: bool | None = None,
+        has_picture: bool = True,
     ) -> tuple[bool, bool]:
         """Transcode a file using FFmpeg.
 
@@ -201,6 +213,7 @@ class StreamManager:
             semitones: Semitones to transpose.
             is_hls: Whether to use HLS streaming format.
             guide_vocal: See build_ffmpeg_cmd().
+            has_picture: See build_ffmpeg_cmd().
 
         Returns:
             Tuple of (is_transcoding_complete, is_buffering_complete).
@@ -224,6 +237,7 @@ class StreamManager:
             avsync,
             cdg_pixel_scaling,
             guide_vocal,
+            has_picture,
         )
         self.ffmpeg_process = ffmpeg_cmd.run_async(pipe_stderr=True, pipe_stdin=True)
 

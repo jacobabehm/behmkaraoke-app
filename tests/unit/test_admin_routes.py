@@ -151,3 +151,14 @@ class TestPin:
     def test_the_karaoke_computer_can_replace_a_forgotten_one(self, app, auth):
         app.test_client().post("/admin_password", data={"admin_password": "2580"})
         assert auth.verify("2580")
+
+
+def test_without_a_pin_only_the_karaoke_computer_is_the_host(client, app, auth):
+    _login(client)
+    auth.set_password(None)
+    assert client.get("/library_stats").status_code == 403
+    client.post("/admin_password", data={"admin_password": "1111"})
+    assert not auth.is_password_set()
+
+    app.test_client().post("/admin_password", data={"admin_password": "2580"})
+    assert auth.verify("2580")

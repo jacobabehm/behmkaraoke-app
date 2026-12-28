@@ -34,6 +34,7 @@ class PlaybackController:
         now_playing_duration: Duration of current song in seconds.
         now_playing_url: Stream URL for current song.
         now_playing_subtitle_url: URL path for subtitles.
+        timed_words: The lines of a homemade song whose words the screen draws.
         now_playing_position: Current playback position in seconds.
         is_paused: Whether playback is paused.
         is_playing: Whether a song is currently playing.
@@ -50,6 +51,7 @@ class PlaybackController:
     now_playing_duration: int | None = None
     now_playing_url: str | None = None
     now_playing_subtitle_url: str | None = None
+    timed_words: list[dict] = []
     now_playing_position: float | None = None
     is_paused: bool = True
     is_playing: bool = False
@@ -115,7 +117,7 @@ class PlaybackController:
             self.now_playing_filename = None
             return result
 
-        self.now_playing = self.filename_from_path(file_path, remove_youtube_id=True)
+        self.now_playing = self.filename_from_path(file_path)
         self.now_playing_user = user
         self.now_playing_transpose = semitones
         self.stream_transpose = semitones
@@ -123,6 +125,7 @@ class PlaybackController:
         self.now_playing_duration = result.duration
         self.now_playing_url = result.stream_url
         self.now_playing_subtitle_url = result.subtitle_url
+        self.timed_words = result.timed_words
         self.is_paused = False
 
         self.events.emit("playback_started")
@@ -244,6 +247,7 @@ class PlaybackController:
             "guide_level": self.guide_level,
             "now_playing_url": self.now_playing_url,
             "now_playing_subtitle_url": self.now_playing_subtitle_url,
+            "has_live_lyrics": bool(self.timed_words),
             "now_playing_position": self.now_playing_position,
             "is_paused": self.is_paused,
         }
@@ -255,6 +259,7 @@ class PlaybackController:
         self.now_playing_user = None
         self.now_playing_url = None
         self.now_playing_subtitle_url = None
+        self.timed_words = []
         self.is_paused = True
         self.is_playing = False
         self.now_playing_transpose = 0

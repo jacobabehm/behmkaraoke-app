@@ -12,6 +12,9 @@ const LiveKey = (() => {
   let whole = null;
   let backing = null;
   let voice = null;
+  let mix = null;
+  let output = null;
+  let audible = false;
   let latency = 0;
   let isShifted = false;
 
@@ -38,9 +41,10 @@ const LiveKey = (() => {
   const connect = (video) => {
     direct = new GainNode(context, { gain: 1 });
     shifted = new GainNode(context, { gain: 0 });
+    output = new GainNode(context, { gain: audible ? 1 : 0 });
     source = context.createMediaElementSource(video);
     // A plain song goes straight through. One with a guide vocal is taken apart first.
-    const mix = new GainNode(context, { channelCount: 2, channelCountMode: "explicit" });
+    mix = new GainNode(context, { channelCount: 2, channelCountMode: "explicit" });
     whole = new GainNode(context);
     backing = new GainNode(context, { gain: 0 });
     voice = new GainNode(context, { gain: 0 });
@@ -55,8 +59,9 @@ const LiveKey = (() => {
     });
     music.connect(backing).connect(mix);
     singer.connect(voice).connect(mix);
-    mix.connect(direct).connect(context.destination);
-    mix.connect(stretch).connect(shifted).connect(context.destination);
+    mix.connect(direct).connect(output);
+    mix.connect(stretch).connect(shifted).connect(output);
+    output.connect(context.destination);
     context.resume();
   };
 
@@ -88,8 +93,17 @@ const LiveKey = (() => {
     }
   };
 
+  /** Whether this screen is heard. A silent one still takes the sound in, for its visuals. */
+  const setAudible = (value) => {
+    audible = value;
+    if (output) output.gain.value = value ? 1 : 0;
+  };
+
+  /** Whether the sound runs through here, instead of straight from the video. */
+  const isConnected = () => Boolean(source) && context.state === "running";
+
   /** Seconds the sound runs behind the picture. */
   const delay = () => (isShifted ? latency : 0);
 
-  return { prepare, set, setGuide, delay, nodes: () => ({ context, stretch, direct, shifted, whole, backing, voice }) };
+  return { prepare, set, setGuide, setAudible, isConnected, delay, nodes: () => ({ context, stretch, direct, shifted, whole, backing, voice, mix, output }) };
 })();

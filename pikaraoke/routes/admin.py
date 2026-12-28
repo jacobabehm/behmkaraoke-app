@@ -53,7 +53,7 @@ def update_ytdl():
     else:
         # MSG: Message shown after trying to update yt-dlp without admin permissions.
         flash(_("You don't have permission to update yt-dlp"), "is-danger")
-    return redirect(url_for("info.info", tab="general"))
+    return redirect(url_for("info.info", tab="system"))
 
 
 @admin_bp.route("/library_stats")
@@ -125,7 +125,7 @@ def set_admin_password(form):
     if not is_admin():
         # MSG: Message shown after trying to change the admin password without permission.
         flash(_("Only the host can change the PIN"), "is-danger")
-        return redirect(url_for("info.info", tab="general"))
+        return redirect(url_for("info.info", tab="controls"))
 
     # No current-password field: an admin session can already do everything else.
     password = form["admin_password"]
@@ -138,6 +138,6 @@ def set_admin_password(form):
         # MSG: Message shown after setting a new admin password.
         flash(_("PIN saved. Other devices need to log in again."), "is-success")
     else:
-        # MSG: Message shown after clearing the admin password, making everyone an admin.
-        flash(_("PIN removed. Guests can use the controls now."), "is-warning")
-    return redirect(url_for("info.info", tab="general"))
+        # MSG: Message shown after clearing the admin password.
+        flash(_("PIN removed. Only the karaoke computer has the controls now."), "is-warning")
+    return redirect(url_for("info.info", tab="controls"))

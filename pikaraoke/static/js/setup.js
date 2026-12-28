@@ -39,7 +39,6 @@ window.HostSetup = (function () {
   }
 
   function renderSound({ outputs, current, missing }) {
-    if (!document.getElementById("sound-output")) return;  // Windows has its own
     $("#sound-output, #sound-test").prop("disabled", !outputs.length);
     fillSelect("#sound-output", outputs.map((o) => [o.id, o.label]), current);
     $("#sound-note").text(missing ? `${missing} isn't connected. It takes over again when it is.`
@@ -101,6 +100,21 @@ window.HostSetup = (function () {
       .always(() => { input.value = ""; });
   }
 
+  function renderUpdate({ version, newest, notes, blocked, installing, error }) {
+    const canInstall = Boolean(newest) && !blocked && !installing;
+    $("#update-note").toggleClass("is-problem", Boolean(error) && !installing).text(
+      installing ? "Downloading. BehmKaraoke closes and opens again by itself."
+      : error || (newest ? `Version ${newest} is ready. You have ${version}.`
+      : `You have version ${version}. ` + (blocked || "That's the newest.")));
+    $("#update-news").text(notes).prop("hidden", !canInstall || !notes);
+    $("#update-install").prop("hidden", !canInstall);
+    if (installing) setTimeout(checkUpdate, 2000);
+  }
+
+  function checkUpdate() {
+    $.getJSON(base + "/console/update").done(renderUpdate);
+  }
+
   function restoreBackup(input) {
     const data = new FormData();
     data.append("file", input.files[0]);
@@ -116,10 +130,8 @@ window.HostSetup = (function () {
   }
 
   function render(state) {
-    if (document.getElementById("second-display")) {
-      renderSecondDisplay(state.displays, state.screens);
-      renderSound(state.sound);
-    }
+    if (document.getElementById("second-display")) renderSecondDisplay(state.displays, state.screens);
+    if (document.getElementById("sound-output")) renderSound(state.sound); // Windows has its own
     if (document.getElementById("youtube-form")) renderYouTube(state.youtube);
     if (document.getElementById("hold-form")) renderHoldMusic(state.hold_music);
     if (document.getElementById("idle-file")) {
@@ -129,7 +141,7 @@ window.HostSetup = (function () {
 
   function poll() {
     clearTimeout(timer);
-    if (!document.querySelector("#second-display, #idle-file, #youtube-form")) return;
+    if (!document.querySelector("#second-display, #sound-output, #idle-file, #youtube-form")) return;
     $.getJSON(base + "/console/state").done(render).always(() => { timer = setTimeout(poll, 3000); });
   }
 
@@ -171,6 +183,10 @@ window.HostSetup = (function () {
       post("/change_preferences", { pref: "bg_music_volume", val: e.target.value }));
     $("#idle-file").on("change", (e) => { if (e.target.files.length) addIdleFile(e.target); });
 
+    if (document.getElementById("update-card")) checkUpdate();
+    $("#update-install").on("click", function () {
+      askFirst("Update BehmKaraoke?", this.dataset.detail, "Update", () => post("/console/update").always(checkUpdate));
+    });
     $("#backup-file").on("change", function () { if (this.files.length) restoreBackup(this); });
     $("#wifi-show").on("change", "input", () => {
       const code = $("#wifi-show [name=code]")[0];

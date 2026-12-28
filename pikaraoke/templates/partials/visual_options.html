@@ -1,0 +1,8 @@
+{# The visuals to choose from. `chosen` is the one to start on, if any. #}
+<option value="off"{% if chosen == "off" %} selected{% endif %}>Off</option>
+<option value="random"{% if chosen == "random" %} selected{% endif %}>Random</option>
+{% for group, styles in visuals.items() %}
+<optgroup label="{{ group }}">
+  {% for id, name in styles.items() %}<option value="{{ id }}"{% if id == chosen %} selected{% endif %}>{{ name }}</option>{% endfor %}
+</optgroup>
+{% endfor %}

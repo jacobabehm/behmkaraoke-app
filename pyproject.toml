@@ -1,6 +1,6 @@
 [project]
 name = "pikaraoke"
-version = "1.23.0"
+version = "1.1.0"
 description = "Home karaoke with songs from YouTube and homemade ones, a fork of PiKaraoke"
 authors = [{name = "Vic Wong"}]
 readme = "README.md"
@@ -17,7 +17,6 @@ dependencies = [
   "qrcode[png]>=8.2,<9",
   "psutil>=7.2.1,<8",
   "requests>=2.32.5,<3",
-  "flask-paginate>=2024.4.12",
   "flask-smorest>=0.46.0",
   "Babel>=2.17.0,<3",
   "Flask-Babel>=4.0.0,<5",

@@ -1,11 +1,13 @@
 {% extends 'base.html' %} {% block scripts %}
 <script src="{{ url_for('static', filename='js/subtitles-octopus.js') }}"></script>
+<script src="{{ url_for('static', filename='js/draw-subtitles.js') }}"></script>
 <script>
   // Use this config object to pass data from the jinja2 template to the splash.js code
   const PikaraokeConfig = {
     hasBgVideo: "{{ has_bg_video }}" == 'True',
     bgMusicVolume: "{{ bg_music_volume }}" * 1,
     disableBgMusic: "{{ disable_bg_music }}" == 'True',
+    logoVisuals: {{ logo_visuals | tojson }},
     disableBgVideo: "{{ disable_bg_video }}" == 'True',
     showSplashClock: "{{ show_splash_clock }}" == 'True',
     window: {{ window | tojson }},
@@ -20,6 +22,8 @@
 </script>
 <script src="{{ url_for('static', filename='js/signalsmith-stretch-1.3.2.js') }}"></script>
 <script src="{{ url_for('static', filename='js/live-key.js') }}"></script>
+<script src="{{ url_for('static', filename='js/visuals.js') }}"></script>
+<script src="{{ url_for('static', filename='js/mini-controls.js') }}"></script>
 <script src="{{ url_for('static', filename='js/splash.js') }}"></script>
 {% endblock %} {% block body %}
 {# Fills the screen between songs, so the next singer sees their name from anywhere. #}
@@ -31,14 +35,15 @@
 </div>
 
 <div id="top-container" class="overlay">
+  <div id="song-progress"></div>
   <div id="now-playing" class="strip" style="display: none">
     <span class="strip-tag">On stage</span>
     <div class="strip-text">
-      <div><b id="now-playing-singer"></b> <b id="now-playing-key" class="song-key" style="display: none"></b>
-        <span class="timestamp"><span id="current">0:00</span><span id="duration"></span></span></div>
+      <div><b id="now-playing-singer"></b> <b id="now-playing-key" class="song-key" style="display: none"></b></div>
       <div class="strip-song"><span id="now-playing-song"></span> <span id="now-playing-artist" class="strip-artist"></span></div>
     </div>
   </div>
+  <div id="song-time"><span id="current">0:00</span><span id="duration"></span></div>
   <div id="up-next" class="strip is-next" style="display: none">
     <span class="strip-tag">Next</span>
     <div class="strip-text">
@@ -47,7 +52,6 @@
     </div>
   </div>
 </div>
-<div id="song-progress"><span></span></div>
 
 <div id="logo-container">
   <div>
@@ -82,6 +86,7 @@
 </div>
 
 <div id="video-container" class="video-container">
+  <canvas id="visuals" width="1280" height="720"></canvas>
   <video id="video" poster="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=" disableRemotePlayback playsinline webkit-playsinline style="width: 100%; height: 100%; object-fit: contain;">
     <source id="video-source" src="" />
   </video>
@@ -118,8 +123,10 @@
 </div>
 
 {% if window == "main" %}
-<aside id="panel">
-  <button id="panel-tab" aria-controls="panel" aria-expanded="false"><span>Controls</span></button>
+<aside id="panel" style="--clear: {{ drawer_clear }}"{% if drawer_clear | int %} class="is-clear"{% endif %}>
+  <button id="panel-tab" aria-controls="panel" aria-expanded="true"><span>Hide</span></button>
+  {% include 'partials/mini_controls.html' %}
+  <div id="panel-edge" title="Drag to resize"></div>
   <iframe title="Controls" src="{{ url_for('console.console') }}"></iframe>
 </aside>
 {% endif %}
@@ -180,22 +187,28 @@
   .strip-text > div { overflow: hidden; text-overflow: ellipsis; }
   .strip b { font-weight: 800; }
   .strip .song-key { margin-left: 0.4em; color: #3ff0ff; font-weight: 700; }
-  .strip .timestamp { margin-left: 0.5em; color: #9d8fd0; font-variant-numeric: tabular-nums; }
   .strip-artist { margin-left: 0.3em; color: #b9a9e6; }
   .strip.is-next { margin-left: auto; }
   .is-next .strip-tag { background: #3ff0ff; color: #0b0620; }
-  #song-progress {
-    position: absolute;
-    z-index: 3;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    height: 4px;
-    background: #170b33;
-    display: none;
-  }
-  #song-progress span { display: block; width: 0; height: 100%; background: linear-gradient(90deg, #3ff0ff, #ff2e88); }
+  /* During a song the whole bar fills up, behind names that lie on it without boxes.
+     The fill stays dark, because the names are light. */
+  #song-progress { display: none; position: absolute; inset: 0 auto 0 0; width: 0; background: linear-gradient(90deg, #0d5a70, #7d1c62) 0 0 / var(--bar-width, 100vw) 100%; }
   .is-singing #song-progress { display: block; }
+  /* The time stays in the middle, however long the names on either side are. */
+  .is-singing #top-container { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; background: #170b33; }
+  .is-singing .strip { max-width: 100%; justify-self: start; grid-area: 1 / 1; }
+  .is-singing .strip.is-next { justify-self: end; grid-area: 1 / 3; }
+  #song-time { display: none; }
+  .is-singing #song-time { display: block; position: relative; grid-area: 1 / 2; color: white; font-size: clamp(1.1rem, min(1.8vw, 2.9vh), 2.3rem); font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .is-singing .strip { position: relative; background: none; }
+  .is-singing .strip-tag { align-self: center; margin-left: 0.3em; padding: 0.15em 0.55em; border: 2px solid; border-radius: 0.45em; background: none; color: #ffb3d6; font-size: 1.35em; }
+  .is-singing .is-next .strip-tag { color: #7df5ff; }
+  /* Beside the open controls the names need the room more. */
+  .panel-open .strip-tag { margin-left: 0; padding-inline: 0.35em; font-size: 0.95em; }
+  .panel-open .strip-text { padding-inline: 0.45em; }
+  .panel-open #song-time { font-size: clamp(0.9rem, 1.2vw, 1.4rem); }
+  .is-singing .strip-artist { color: #ddd3fa; }
+  .is-singing .strip .song-key { color: #7df5ff; }
 
   #announce {
     position: absolute;
@@ -216,9 +229,11 @@
     transition: opacity 0.45s ease, transform 0.6s cubic-bezier(0.2, 0.8, 0.2, 1), visibility 0s 0.6s;
   }
   .announcing #announce { opacity: 1; visibility: visible; transform: none; transition-delay: 0s; }
-  .announcing #top-container, .announcing #song-progress { visibility: hidden; }
+  .announcing #top-container { visibility: hidden; }
   /* With the controls open, everything but the video keeps to the space beside them. */
-  .panel-open { --panel-width: min(480px, calc(100vw - 44px)); }
+  /* Half the screen, but on a small one no narrower than the controls need. */
+  body { --drawer: max(50vw, min(480px, 100vw - 44px)); }
+  .panel-open { --panel-width: var(--drawer); }
   .panel-open #top-container { right: var(--panel-width); }
   .panel-open #bottom-container, .panel-open #logo-container { width: calc(100% - var(--panel-width)); }
   .announce-bars { position: absolute; right: 0; bottom: 0; display: flex; align-items: flex-end; gap: 1.2vw; width: 46vw; height: 78vh; opacity: 0.32; }
@@ -304,6 +319,17 @@
     align-items: center;
   }
   .is-singing #video-container { top: var(--bar, 0px); height: calc(100vh - var(--bar, 0px)); }
+  #visuals { display: none; position: absolute; inset: 0; width: 100%; height: 100%; }
+  /* Hidden, or the picture swells into the bar above it on every beat. */
+  #video-container.has-visuals { isolation: isolate; overflow: hidden; }
+  .has-visuals #visuals { display: block; }
+  #bg-video-container.has-visuals { overflow: hidden; background: black; }
+  #bg-video-container.has-visuals #bg-video { visibility: hidden; }
+  /* The video's background is nearly black, so only its words show over the visuals. */
+  .has-visuals #video { position: relative; mix-blend-mode: screen; }
+  /* These are only sound. Their words are drawn over the visuals or this. */
+  #video-container.has-live-lyrics { background-color: #14131a; }
+  .has-visuals.has-live-lyrics #video { mix-blend-mode: normal; opacity: 0; }
   #bg-video-container {
     z-index: 0;
     width: 100vw;
@@ -340,6 +366,8 @@
   }
   /* Between the waves on both sides, and as big as they leave room for. */
   #logo-container img.logo { width: min(48vw, 108vh); max-width: none; }
+  /* Clear of the QR box beside the open controls. */
+  .panel-open #logo-container img.logo { width: min((100vw - var(--panel-width)) * 0.76, 85vh); }
   /* Reads as the event title under the logo, so it carries no label. */
   #session-name {
     margin-top: 18px;
@@ -362,16 +390,24 @@
     z-index: 6;
     top: 0;
     right: 0;
-    width: min(480px, calc(100vw - 44px));
+    width: var(--drawer);
     height: 100vh;
-    background: #160b30;
+    /* --clear: how much of the picture shows through, 0 to 80. The pages inside follow it. */
+    background: rgb(22 11 48 / calc(1 - var(--clear) / 100));
     box-shadow: 0 0 40px rgba(0, 0, 0, 0.8);
     transform: translateX(100%);
     transition: transform 0.25s ease;
   }
   .panel-open #panel { transform: none; }
+  /* Only while open: it would take the blur away from the strip that is drawn inside it. */
+  .panel-open #panel.is-clear { backdrop-filter: blur(16px); }
   #panel iframe { width: 100%; height: 100%; border: 0; visibility: hidden; transition: visibility 0.25s; }
   .panel-open #panel iframe { visibility: visible; }
+  /* What to pull to make the controls wider or narrower. */
+  #panel-edge { position: absolute; z-index: 1; top: 0; bottom: 0; left: -6px; width: 14px; cursor: ew-resize; touch-action: none; }
+  #panel-edge::after { content: ""; position: absolute; top: 0; bottom: 0; left: 6px; width: 3px; background: #3ff0ff; opacity: 0; transition: opacity 0.2s; }
+  #panel-edge:hover::after, #panel-edge.is-dragged::after { opacity: 1; }
+  body:not(.panel-open) #panel-edge { display: none; }
   #panel-tab {
     position: absolute;
     top: 50%;
@@ -389,10 +425,68 @@
     writing-mode: vertical-rl;
     transform: translateY(-50%);
     cursor: pointer;
-    transition: opacity 0.3s;
   }
-  /* Out of the singer's way, but still there to touch. */
-  body:not(.panel-open):not(.pointer-active) #panel-tab { opacity: 0.55; }
+  body:not(.panel-open) #panel-tab, .panel-open #mini { display: none; }
+  #mini {
+    --tallest: max(75vh, min(96vh, 616px)); /* the lineup in it scrolls; 616px shows every button */
+    position: absolute;
+    top: 50%;
+    right: 100%;
+    display: flex;
+    align-items: center;
+    max-height: var(--tallest);
+    border: 2px solid #3ff0ff;
+    border-right: 0;
+    border-radius: 18px 0 0 18px;
+    /* --clear: how much of the picture shows through, 0 to 80. The small text turns
+       white as it grows, and what is behind is blurred, or lyrics show between the words. */
+    --small: color-mix(in srgb, white min(100%, calc(var(--clear) * 2.5%)), #b9a9e6);
+    background: rgb(23 11 51 / calc(1 - var(--clear) / 100));
+    backdrop-filter: blur(16px);
+    box-shadow: 0 4px 26px rgb(0 0 0 / 0.6);
+    color: white;
+    line-height: 1.3;
+    transform: translateY(-50%);
+    overflow: hidden;
+  }
+  #mini [hidden], #mini.is-off :is(.mini-more, .mini-joined) { display: none !important; }
+  #mini button { flex: none; border: 0; background: #3b2170; color: white; font: inherit; font-weight: 700; cursor: pointer; }
+  #mini button:hover { background: #53319a; }
+  #mini button:focus-visible, #mini input:focus-visible, #mini select:focus-visible { outline: 2px solid #3ff0ff; outline-offset: 2px; }
+  .mini-rail { flex: none; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; width: 58px; padding: 12px 0; touch-action: manipulation; }
+  #mini .mini-open { padding: 14px 8px; border-radius: 12px; background: #3ff0ff; color: #0b0620; font-weight: 800; writing-mode: vertical-rl; }
+  #mini .mini-open:hover { background: #9cf7ff; }
+  .mini-joined { position: absolute; top: 24px; right: 14px; padding: 1px 8px; border-radius: 99px; background: #ff2e88; font-weight: 800; opacity: 0; pointer-events: none; }
+  .mini-joined.is-shown { animation: mini-joined 4s ease; }
+  @keyframes mini-joined { 0% { opacity: 0; transform: scale(0.3); } 8% { opacity: 1; transform: scale(1.35); } 16%, 80% { opacity: 1; transform: none; } 100% { opacity: 0; } }
+  /* Its own width stays the same while it slides out, so that no text wraps on the way. */
+  .mini-more { width: 0; height: 0; max-height: var(--tallest); visibility: hidden; overflow: hidden auto; transition: width 0.2s ease, visibility 0.2s; }
+  .mini-more > div { display: flex; flex-direction: column; gap: 14px; position: relative; width: 204px; max-height: var(--tallest); padding: 18px 14px 18px 20px; }
+  .mini-more > div > * { flex: none; }
+  #mini.is-wide .mini-more, .strip-out .mini-more, #mini:has(:focus-visible) .mini-more { width: 204px; height: auto; visibility: visible; }
+  .mini-more b { display: block; font-size: 1.35rem; font-weight: 800; overflow-wrap: anywhere; }
+  .mini-more small { display: block; color: var(--small); font-size: 0.92rem; overflow-wrap: anywhere; }
+  .mini-buttons { display: flex; align-items: center; gap: 8px; }
+  #mini .mini-buttons button { min-width: 44px; height: 44px; padding: 0 12px; border-radius: 22px; }
+  .mini-buttons output { min-width: 64px; text-align: center; font-weight: 700; }
+  .mini-more label { display: grid; gap: 6px; color: var(--small); font-size: 0.92rem; }
+  .mini-more input[type="range"] { width: 100%; accent-color: #3ff0ff; }
+  /* Takes the height that is left, and scrolls. */
+  .mini-more > div > .mini-lineup { display: flex; flex: 0 1 auto; flex-direction: column; gap: 4px; min-height: 130px; }
+  .mini-lineup ol { flex: 0 1 auto; min-height: 0; margin: 0; padding: 0; overflow-y: auto; list-style: none; }
+  .mini-lineup li { padding: 6px 8px 6px 0; border-top: 1px solid #45297d; }
+  .mini-lineup b { font-size: 1rem; font-weight: 700; }
+  .mini-foot button { flex: 1 !important; }
+  /* Upright and lit while the strip is kept open. */
+  .mini-more .mini-pin { position: absolute; z-index: 1; top: 8px; right: 6px; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; cursor: pointer; }
+  .mini-pin:hover { background: #3b2170; }
+  .mini-pin input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+  .mini-pin svg { width: 24px; height: 24px; fill: none; stroke: var(--small); stroke-width: 2; stroke-linejoin: round; transform: rotate(45deg); transition: transform 0.15s; }
+  .mini-pin input:checked + svg { fill: #3ff0ff; stroke: #3ff0ff; transform: none; }
+  .mini-pin:has(:focus-visible) { outline: 2px solid #3ff0ff; outline-offset: -2px; }
+  .mini-more > div > [data-when] > b:first-child { padding-right: 34px; }
+  .mini-more select { width: 100%; min-height: 40px; padding: 0 4px; border: 0; border-radius: 10px; background: #3b2170; color: white; font: inherit; font-size: 0.95rem; }
+  @media (max-height: 640px) { .mini-more .mini-pin { top: -4px; } .mini-more > div { gap: 9px; padding-block: 10px; } }
   .visible {
     visibility: visible;
     opacity: 1;

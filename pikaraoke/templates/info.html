@@ -23,6 +23,10 @@
 					clearTimeout(timeoutId);
 				});
 			})
+			$(".clear-setting input").on("input", function () {
+				$(this).next("output").text(this.value + "%");
+				if (this.dataset.clear === "drawer_clear") window.parent.setDrawerClear?.(this.value);
+			}).on("change", function () { changePreferences(this.dataset.clear, this.value); });
 			$(".user-preference-checkbox").click(function() {
 				// data-inverted: the switch reads "show it", the stored setting "hide it".
 				let on = $(this).is(":checked") !== this.hasAttribute("data-inverted");
@@ -149,6 +153,13 @@
 </label>
 {% endmacro %}
 
+{% macro clear(pref, value, part=False, help='') %}
+<label class="setting{% if part %} is-part{% endif %}">
+  <span class="setting-text"><b>Transparency</b>{% if help %}<small>{{ help }}</small>{% endif %}</span>
+  <span class="clear-setting"><input type="range" data-clear="{{ pref }}" min="0" max="80" step="5" value="{{ value }}" /><output>{{ value }}%</output></span>
+</label>
+{% endmacro %}
+
 {% block subnav %}{% if admin %}
 {% import 'partials/subnav.html' as nav with context %}
 {% set ns = namespace(items=[]) %}
@@ -166,7 +177,7 @@
 {% elif tab == 'screens' %}
 <div class="settings">
   <section class="panel-card">
-    <h2>Second display</h2>
+    <h2>Display</h2>
     <label class="setting">
       <span class="setting-text"><b>Show performer screen on</b><small id="second-note"></small></span>
       <span class="select"><select id="second-display"></select></span>
@@ -174,7 +185,85 @@
     <p><button class="button is-small" id="second-reopen" hidden>Open it again</button></p>
   </section>
   <section class="panel-card">
-    <h2>Sound</h2>
+    <h2>What it shows</h2>
+    {{ toggle('hide_overlay', 'Singer, next and QR codes', hide_overlay, True, help='The bar across the top, and both QR codes.') }}
+    {{ toggle('hide_url', _('Song page QR code'), hide_url, True) }}
+    {{ toggle('hide_logo', _('Logo'), hide_logo, True) }}
+    {{ toggle('hide_session_name', _('Session name'), hide_session_name, True) }}
+    {{ toggle('show_splash_clock', _('Clock'), show_splash_clock) }}
+    {{ toggle('hide_notifications', _('Notifications'), hide_notifications, True) }}
+  </section>
+  <section class="panel-card">
+    <h2>BehmKaraoke versions</h2>
+    <label class="setting">
+      <span class="setting-text"><b>Lyrics color while sung</b></span>
+      <input type="hidden" id="pref-lyrics_sung_color" class="user-preference-input" data-pref="lyrics_sung_color" data-start-value="{{ lyrics.sung }}" value="{{ lyrics.sung }}" />
+      <button type="button" class="color-button" data-color-for="pref-lyrics_sung_color" data-name="Lyrics color while sung" aria-label="Lyrics color while sung" style="background: {{ lyrics.sung }}"></button>
+    </label>
+    <label class="setting">
+      <span class="setting-text"><b>Lyrics color before it's sung</b></span>
+      <input type="hidden" id="pref-lyrics_color" class="user-preference-input" data-pref="lyrics_color" data-start-value="{{ lyrics.waiting }}" value="{{ lyrics.waiting }}" />
+      <button type="button" class="color-button" data-color-for="pref-lyrics_color" data-name="Lyrics color before it's sung" aria-label="Lyrics color before it's sung" style="background: {{ lyrics.waiting }}"></button>
+    </label>
+    {{ choice('lyrics_font', 'Lyrics font', lyrics.font, fonts.items()) }}
+    {{ choice('lyrics_size', 'Lyrics size', lyrics.size, [('small', 'Small'), ('normal', 'Normal'), ('large', 'Large')], help='Changes show right away, also during a song.') }}
+    <label class="setting">
+      <span class="setting-text"><b>Visuals</b><small>For songs without a choice of their own. Pick one for a song on Live, while it plays.</small></span>
+      <span class="select"><select id="pref-default_visual" class="user-preference-input" data-pref="default_visual" data-start-value="{{ default_visual }}">
+        {% with chosen = default_visual %}{% include 'partials/visual_options.html' %}{% endwith %}
+      </select></span>
+    </label>
+  </section>
+  {# Our own, because the browser's color popup opens past the edge of the screen. #}
+  <dialog id="color-dialog" aria-labelledby="color-name">
+    <h2 id="color-name"></h2>
+    <p id="color-sample">Sing along</p>
+    <div id="color-swatches"></div>
+    <label>Color <input type="range" data-part="h" min="0" max="359" /></label>
+    <label>Strength <input type="range" data-part="s" min="0" max="100" /></label>
+    <label>Lightness <input type="range" data-part="l" min="0" max="100" /></label>
+    <form method="dialog" class="dialog-actions"><button class="button is-primary">Done</button></form>
+  </dialog>
+  <script src="{{ url_for('static', filename='js/color-picker.js') }}"></script>
+</div>
+
+{% elif tab == 'controls' %}
+<div class="settings">
+  <section class="panel-card">
+    <h2>Main drawer</h2>
+    {{ clear('drawer_clear', drawer_clear, help='How much of the performer screen shows through the full controls.') }}
+  </section>
+  <section class="panel-card">
+    <h2>Quick drawer</h2>
+    {{ toggle('quick_controls', 'Show the quick drawer', quick_controls, help='At the edge of the main window while the controls are closed. Without it, only the Controls button stays.') }}
+    {{ clear('quick_controls_clear', quick_controls_clear, part=True) }}
+  </section>
+  <section class="panel-card">
+    <h2>Player</h2>
+    {{ toggle('slim_player', 'Small player on every page', slim_player, help='One row at the top; a tap opens the rest. Off: the large player, on Live only.') }}
+  </section>
+  <section class="panel-card">
+    <h2>Host PIN</h2>
+    <p class="muted">{% if admin_password_set %}Phones need it to use the controls. This computer never does.{% else %}Until you set one, only this computer has the host controls. Set a PIN to host from a phone.{% endif %}</p>
+    <form class="console-form" action="{{ url_for('admin.set_admin_password') }}" method="post">
+      <label>New PIN, 4 digits <input type="text" name="admin_password" class="input pin-input" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" title="4 digits" autocomplete="off" required /></label>
+      <button class="button is-primary">{{ 'Change PIN' if admin_password_set else 'Set PIN' }}</button>
+    </form>
+    {% if admin_password_set %}
+    <div class="queue-tools">
+      <form action="{{ url_for('admin.set_admin_password') }}" method="post">
+        <input type="hidden" name="admin_password" value="" />
+        <button class="button is-danger">Remove PIN</button>
+      </form>
+    </div>
+    {% endif %}
+  </section>
+</div>
+
+{% elif tab == 'sound' %}
+<div class="settings">
+  <section class="panel-card">
+    <h2>Output</h2>
     {% if on_windows %}
     <p class="muted">Choose where the sound plays in Windows: click the speaker by the clock, then the arrow next to the volume.</p>
     {% else %}
@@ -186,13 +275,10 @@
     {% endif %}
   </section>
   <section class="panel-card">
-    <h2>On the performer screen</h2>
-    {{ toggle('hide_url', _('Song page QR code'), hide_url, True) }}
-    {{ toggle('hide_logo', _('Logo'), hide_logo, True) }}
-    {{ toggle('hide_session_name', _('Session name'), hide_session_name, True) }}
-    {{ toggle('show_splash_clock', _('Clock'), show_splash_clock) }}
-    {{ toggle('hide_notifications', _('Notifications'), hide_notifications, True) }}
-    {{ toggle('hide_overlay', _('Text over the video'), hide_overlay, True, help='The singer, who is next, and both QR codes.') }}
+    <h2>Songs</h2>
+    {{ number('volume', _('Starting volume'), volume, 0, 100, 5, help='0 to 100. Change it during a song on the Live page.') }}
+    {{ toggle('normalize_audio', _('Even out loud and quiet songs'), normalize_audio) }}
+    {{ number('avsync', _('Lyrics out of step with the music'), avsync, -10, 10, 0.1, help='Seconds. Below 0 plays the sound earlier, above 0 later.') }}
   </section>
 </div>
 
@@ -201,6 +287,7 @@
   <section class="panel-card">
     <h2>Background and music</h2>
     <p class="muted">What the performer screen shows and plays while nobody is singing.</p>
+    {{ toggle('logo_visuals', 'Visualizations behind the logo', logo_visuals, help='A new one every 45 seconds, instead of the background below.') }}
     <div class="console-form" id="idle-form">
       <label>Background <select class="input" data-idle="background"></select></label>
       <label>Music <select class="input" data-idle="music"></select></label>
@@ -245,8 +332,6 @@
     <p class="muted">This computer is not on Wi-Fi. When it is, guests can be shown a code to join the same network.</p>
     {% elif not wifi.network.shareable %}
     <p class="muted">This computer is on <b>{{ wifi.network.ssid }}</b>, which phones can't join from a code.</p>
-    {% elif not can_share_wifi %}
-    <p class="muted">Change this on the karaoke computer, or set a host PIN first.</p>
     {% else %}
     <p class="muted">This computer is on <b>{{ wifi.network.ssid }}</b>. These choices are remembered for this network only.</p>
     <div id="wifi-show" data-network="{{ wifi.network.uuid }}">
@@ -279,13 +364,7 @@
 {% elif tab == 'songs' %}
 <div class="settings">
   <section class="panel-card">
-    <h2>Library</h2>
-    <p><strong id="library-song-count">...</strong> songs</p>
-    <button id="sync-library-btn" class="button is-primary">Check for new files</button>
-    <p class="muted">Use this after copying songs into the folder yourself.</p>
-  </section>
-  <section class="panel-card">
-    <h2>YouTube</h2>
+    <h2>YouTube playlist</h2>
     <p class="muted">Keep your songs in a playlist on your own channel. Every computer with this link downloads the ones it's missing, each time BehmKaraoke starts.</p>
     <form class="console-form" id="youtube-form">
       <label>Playlist link
@@ -297,9 +376,17 @@
     <p id="youtube-note" class="muted" role="status"></p>
   </section>
   <section class="panel-card">
-    <h2>Downloads and lists</h2>
+    <h2>Downloads</h2>
     {{ toggle('high_quality', _('Download high quality videos'), high_quality, help='Sharper, but slower to download.') }}
-    {{ toggle('enable_title_tidy', _('Tidy up YouTube titles'), enable_title_tidy, help='Removes words like "Karaoke Version HD".') }}
+  </section>
+  <section class="panel-card">
+    <h2>Songs folder</h2>
+    <p><strong id="library-song-count">...</strong> songs</p>
+    <button id="sync-library-btn" class="button is-primary">Check for new files</button>
+    <p class="muted">Use this after copying songs into the folder yourself.</p>
+  </section>
+  <section class="panel-card">
+    <h2>Song list</h2>
     {{ toggle('enable_folder_browsing', _('Browse by folder'), enable_folder_browsing, help='For a library sorted into subfolders.') }}
     <label class="setting">
       <span class="setting-text"><b>{{ _('Songs per page') }}</b></span>
@@ -311,51 +398,35 @@
     </label>
   </section>
   <section class="panel-card">
-    <h2>Renaming</h2>
-    {{ choice('suggestion_name_order', _('Suggested name order'), suggestion_name_order, [('artist_title', _('Artist - Title')), ('title_artist', _('Title - Artist'))]) }}
+    <h2>Song names</h2>
     {{ choice('itunes_search_country', _('iTunes search country'), itunes_search_country, itunes_countries.items()) }}
-    <a class="button" href="{{ url_for('batch_song_renamer.browse') }}">Rename many songs</a>
-  </section>
-  <section class="panel-card">
-    <h2>Play history</h2>
-    <p class="muted">Deletes every session and every play on record. This cannot be undone.</p>
-    <button id="reset-history-btn" class="button is-danger">Reset all history</button>
   </section>
 </div>
 
-{% elif tab == 'playback' %}
+{% elif tab == 'system' %}
 <div class="settings">
-  <section class="panel-card">
-    <h2>Sound</h2>
-    {{ number('volume', _('Starting volume'), volume, 0, 100, 5, help='0 to 100. Change it during a song on the Live page.') }}
-    {{ toggle('normalize_audio', _('Even out loud and quiet songs'), normalize_audio) }}
-    {{ number('avsync', _('Lyrics out of step with the music'), avsync, -10, 10, 0.1, help='Seconds. Below 0 plays the sound earlier, above 0 later.') }}
+  <section class="panel-card" id="update-card">
+    <h2>Updates</h2>
+    <p id="update-note" class="muted" role="status">Looking for a new version...</p>
+    <p id="update-news" class="muted" hidden></p>
+    {% set making = maker_job() %}
+    <button id="update-install" class="button is-primary" hidden data-detail="BehmKaraoke closes for a minute or so and comes back with the same lineup. The current song starts over.{% if making and making.state == 'working' %} The song being made is lost.{% endif %}">Update</button>
   </section>
   <section class="panel-card">
-    <h2>Video</h2>
-    {{ toggle('complete_transcode_before_play', _('Convert the whole video first'), complete_transcode_before_play, help='Fixes videos that will not play. Songs start more slowly.') }}
-    {{ toggle('cdg_pixel_scaling', _('Sharper CDG graphics'), cdg_pixel_scaling, help='Uses more of the processor.') }}
-    {{ number('buffer_size', _('Buffer size'), buffer_size, 0, 9999, help='Kilobytes to prepare before a song starts.') }}
+    <h2>YouTube downloader</h2>
+    <p class="muted">If searches or downloads stop working, updating yt-dlp usually fixes it. Installed: {{ youtubedl_version }}</p>
+    <a id="update-ytdl-link" class="button" href="{{ url_for('admin.update_ytdl') }}">Update yt-dlp</a>
   </section>
-</div>
-
-{% elif tab == 'general' %}
-<div class="settings">
   <section class="panel-card">
-    <h2>Host PIN</h2>
-    <p class="muted">{% if admin_password_set %}Phones need it to use the controls. This computer never does.{% else %}Until you set one, any guest can skip songs or change these settings.{% endif %}</p>
-    <form class="console-form" action="{{ url_for('admin.set_admin_password') }}" method="post">
-      <label>New PIN, 4 digits <input type="text" name="admin_password" class="input pin-input" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" title="4 digits" autocomplete="off" required /></label>
-      <button class="button is-primary">{{ 'Change PIN' if admin_password_set else 'Set PIN' }}</button>
-    </form>
-    {% if admin_password_set %}
+    <h2>Backup</h2>
+    <p class="muted">Singers, favorites with their keys, history, settings and your BehmKaraoke versions, for a new computer. Passwords and the host PIN stay out.</p>
     <div class="queue-tools">
-      <form action="{{ url_for('admin.set_admin_password') }}" method="post">
-        <input type="hidden" name="admin_password" value="" />
-        <button class="button is-danger">Remove PIN</button>
-      </form>
+      <a class="button" href="{{ url_for('console.download_backup') }}" download>Save a backup</a>
     </div>
-    {% endif %}
+    <div class="console-form">
+      <label>Restore a backup <input type="file" id="backup-file" accept=".zip" /></label>
+    </div>
+    <p id="backup-note" class="muted" role="status"></p>
   </section>
   <section class="panel-card">
     <h2>Sleep</h2>
@@ -366,31 +437,10 @@
     {% endif %}
   </section>
   <section class="panel-card">
-    <h2>Backup</h2>
-    <p class="muted">Singers, favorites with their keys, history, settings and your homemade songs, for a new computer. Passwords and the host PIN stay out.</p>
-    <div class="queue-tools">
-      <a class="button" href="{{ url_for('console.download_backup') }}" download>Save a backup</a>
-    </div>
-    <div class="console-form">
-      <label>Restore a backup <input type="file" id="backup-file" accept=".zip" /></label>
-    </div>
-    <p id="backup-note" class="muted" role="status"></p>
-  </section>
-  <section class="panel-card">
-    <h2>YouTube downloader</h2>
-    <p class="muted">If searches or downloads stop working, updating yt-dlp usually fixes it. Installed: {{ youtubedl_version }}</p>
-    <a id="update-ytdl-link" class="button" href="{{ url_for('admin.update_ytdl') }}">Update yt-dlp</a>
-  </section>
-  <section class="panel-card">
-    <h2>About</h2>
-    <dl class="facts">
-      <dt>BehmKaraoke</dt><dd>{{ pikaraoke_version }}, based on <a href="https://github.com/vicwomg/pikaraoke" target="_blank" rel="noopener">PiKaraoke</a> by Vic Wong</dd>
-      <dt>System</dt><dd>{{ platform }}, {{ os_version }}</dd>
-      <dt>FFmpeg</dt><dd>{{ ffmpeg_version }}{% if not is_transpose_enabled %} (no key changes: lib-rubberband is missing){% endif %}</dd>
-      <dt>Processor</dt><dd id="system-cpu">...</dd>
-      <dt>Memory</dt><dd id="system-memory">...</dd>
-      <dt>Disk</dt><dd id="system-disk">...</dd>
-    </dl>
+    <h2>Video fixes</h2>
+    {{ toggle('complete_transcode_before_play', _('Convert the whole video first'), complete_transcode_before_play, help='Fixes videos that will not play. Songs start more slowly.') }}
+    {{ toggle('cdg_pixel_scaling', _('Sharper CDG graphics'), cdg_pixel_scaling, help='Uses more of the processor.') }}
+    {{ number('buffer_size', _('Buffer size'), buffer_size, 0, 9999, help='Kilobytes to prepare before a song starts.') }}
   </section>
   {% if can_restart %}
   {% set job = maker_job() %}
@@ -401,7 +451,20 @@
   </section>
   {% endif %}
   <section class="panel-card">
-    <h2>Start over</h2>
+    <h2>About</h2>
+    <dl class="facts">
+      <dt>BehmKaraoke</dt><dd>{{ pikaraoke_version }} (<a href="https://github.com/jacobabehm/behmkaraoke-app" target="_blank" rel="noopener">source code</a>), based on <a href="https://github.com/vicwomg/pikaraoke" target="_blank" rel="noopener">PiKaraoke</a> by Vic Wong</dd>
+      <dt>System</dt><dd>{{ platform }}, {{ os_version }}</dd>
+      <dt>FFmpeg</dt><dd>{{ ffmpeg_version }}{% if not is_transpose_enabled %} (no key changes: lib-rubberband is missing){% endif %}</dd>
+      <dt>Processor</dt><dd id="system-cpu">...</dd>
+      <dt>Memory</dt><dd id="system-memory">...</dd>
+      <dt>Disk</dt><dd id="system-disk">...</dd>
+    </dl>
+  </section>
+  <section class="panel-card">
+    <h2>Erase</h2>
+    <p class="muted">Deletes every session and every play on record. This cannot be undone.</p>
+    <button id="reset-history-btn" class="button is-danger">Reset all history</button>
     <p class="muted">Puts the settings back to their defaults. The host PIN, songs, favorites and history stay.</p>
     <a id="clear-preferences-link" class="button is-danger" href="{{ url_for('preferences.clear_preferences') }}">Reset all settings</a>
   </section>

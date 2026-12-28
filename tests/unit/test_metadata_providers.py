@@ -11,7 +11,7 @@ from pikaraoke.lib.metadata_providers import (
     _UNCONFIRMED_CEILING,
     ITUNES_MAX_RETRIES,
     ITunesProvider,
-    _normalize_for_matching,
+    normalize_for_matching,
     _normalize_query_parts,
     _suggestion_score,
     get_provider,
@@ -22,7 +22,7 @@ from pikaraoke.lib.metadata_providers import (
 def _score(result: dict, query: str, featuring: str = "") -> int:
     """Test helper: wraps _suggestion_score with pre-normalization."""
     parts = _normalize_query_parts(query)
-    feat_norm = _normalize_for_matching(featuring) if featuring else ""
+    feat_norm = normalize_for_matching(featuring) if featuring else ""
     return _suggestion_score(result, parts, feat_norm)
 
 
@@ -454,28 +454,28 @@ class TestSuggestMetadata:
 
 
 class TestNormalizeForMatching:
-    """Tests for _normalize_for_matching edge cases."""
+    """Tests for normalize_for_matching edge cases."""
 
     def test_strips_commas(self):
-        assert _normalize_for_matching("Commodores, The") == "commodores the"
+        assert normalize_for_matching("Commodores, The") == "commodores the"
 
     def test_collapses_dotted_acronyms(self):
-        assert _normalize_for_matching("D.I.V.O.R.C.E.") == "divorce"
+        assert normalize_for_matching("D.I.V.O.R.C.E.") == "divorce"
 
     def test_collapses_sos(self):
-        assert _normalize_for_matching("S.O.S.") == "sos"
+        assert normalize_for_matching("S.O.S.") == "sos"
 
     def test_normalizes_ampersand_to_and(self):
-        assert _normalize_for_matching("Simon & Garfunkel") == "simon and garfunkel"
+        assert normalize_for_matching("Simon & Garfunkel") == "simon and garfunkel"
 
     def test_stylized_exclamation_as_i(self):
-        assert _normalize_for_matching("P!nk") == "pink"
+        assert normalize_for_matching("P!nk") == "pink"
 
     def test_stylized_dollar_as_s(self):
-        assert _normalize_for_matching("Ke$ha") == "kesha"
+        assert normalize_for_matching("Ke$ha") == "kesha"
 
     def test_leaves_normal_text_unchanged(self):
-        assert _normalize_for_matching("Dolly Parton") == "dolly parton"
+        assert normalize_for_matching("Dolly Parton") == "dolly parton"
 
 
 class TestSuggestionScoring:

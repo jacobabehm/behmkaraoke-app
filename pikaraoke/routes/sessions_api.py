@@ -199,7 +199,8 @@ def get_plays(query):
     )
     total = k.play_history.count_plays(session, **scope)
     for play in plays:
-        play["title"], play["artist"] = k.song_names.parts(play["song"] or "")
+        names, path = k.song_names, play["file_path"]
+        play["title"], play["artist"] = names.of(path) if path else names.parts(play["song"] or "")
     return jsonify({"plays": plays, "total": total})
 
 

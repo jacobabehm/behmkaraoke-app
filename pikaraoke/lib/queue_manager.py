@@ -62,7 +62,7 @@ class QueueManager:
     def _resolve_title(self, song_path: str) -> str:
         """Get a display title from a song path."""
         if self._filename_from_path:
-            return self._filename_from_path(song_path, True)
+            return self._filename_from_path(song_path)
         return song_path
 
     def _find_song_index(self, song_path: str) -> int:
@@ -177,20 +177,13 @@ class QueueManager:
             _("Song added to the queue: %s") % title,
         ]
 
-    def update_song_path(self, old_path: str, new_path: str, new_title: str) -> bool:
-        """Point a queue entry at a renamed file, keeping position, user and key.
-
-        Returns False if the song was not queued. Emits nothing: the caller
-        renames the library too and announces both changes at once.
-        """
-        index = self._find_song_index(old_path)
+    def retitle(self, song_path: str, title: str) -> bool:
+        """Show a queued song under a new name. Returns False if it is not queued."""
+        index = self._find_song_index(song_path)
         if index == -1:
             return False
-        if self.is_song_in_queue(new_path):
-            logging.error("Renamed song is already in the queue: " + new_path)
-            return False
-        self.queue[index]["file"] = new_path
-        self.queue[index]["title"] = new_title
+        # Replaced rather than mutated: pop_next() may already have handed it to playback.
+        self.queue[index] = {**self.queue[index], "title": title}
         return True
 
     def set_semitones(self, song_path: str, semitones: int) -> bool:

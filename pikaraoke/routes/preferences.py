@@ -31,6 +31,8 @@ def change_preferences(form):
         success, message = k.preferences.set(preference, val)
         if success:
             broadcast_event("preferences_update", {"key": preference, "value": val})
+            if preference == "default_visual" or preference.startswith("lyrics_"):
+                k.update_now_playing_socket()
         return jsonify([success, message])
     else:
         # MSG: Message shown after trying to change preferences without admin permissions.
@@ -51,4 +53,4 @@ def clear_preferences():
     else:
         # MSG: Message shown after trying to clear preferences without admin permissions.
         flash(_("You don't have permission to clear preferences"), "is-danger")
-    return redirect(url_for("info.info", tab="general"))
+    return redirect(url_for("info.info", tab="system"))

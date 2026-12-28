@@ -11,6 +11,8 @@ window.HostConsole = (function () {
     $("[data-play=pause]").attr("aria-label", paused ? "Resume" : "Pause")
       .find("i").attr("class", paused ? "icon-play" : "icon-pause");
     if (document.activeElement !== document.getElementById("volume")) $("#volume").val(np.volume);
+    $("#visual").prop("hidden", !playing || !np.visual);
+    if (np.visual && document.activeElement !== document.getElementById("visual-choice")) $("#visual-choice").val(np.visual.choice);
   }
 
   // A display, a cable or a network can come or go while this page stays open.
@@ -25,13 +27,29 @@ window.HostConsole = (function () {
 
   const answer = (path, data) => post(path, data).always(loadNotices);
 
-  function init(options) {
-    QueueView.init({ ...options, host: true, manage: true, onUpdate: onPlayback });
+  const sendVolume = debounce((e) => post("/volume/" + e.target.value), 200);
 
-    $("#transport").on("click", "[data-play]", (e) => {
+  function openPlayer() {
+    const open = $("#player").toggleClass("is-open").hasClass("is-open");
+    $("#player-more").attr({ "aria-expanded": open, "aria-label": open ? "Fewer controls" : "More controls" })
+      .find("i").attr("class", open ? "icon-angle-up" : "icon-angle-down");
+  }
+
+  /** The player by itself. The slim one stays while pages change, so it may be bound already. */
+  function initPlayer(options) {
+    QueueView.init({ ...options, host: true, onUpdate: onPlayback });
+    $("#transport").off(".player").on("click.player", "[data-play]", (e) => {
       post("/" + e.currentTarget.dataset.play);
     });
-    $("#volume").on("input", debounce((e) => post("/volume/" + e.target.value), 200));
+    $("#volume").off(".player").on("input.player", sendVolume);
+    $("#visual-choice").off(".player").on("change.player", (e) => { post("/visual", { choice: e.target.value }); e.target.blur(); });
+    $("#player").off(".player").on("click.player", "#player-more, .stage", (e) => {
+      if (!e.target.closest(".favorite-btn")) openPlayer();
+    });
+  }
+
+  function init(options) {
+    initPlayer({ ...options, manage: true });
     $("#notices")
       .on("click", "[data-wifi]", (e) =>
         answer("/console/guest_wifi", { network: $("#wifi-ask").data("network"), show: e.currentTarget.dataset.wifi }))
@@ -46,5 +64,5 @@ window.HostConsole = (function () {
     });
   }
 
-  return { init };
+  return { init, initPlayer };
 })();

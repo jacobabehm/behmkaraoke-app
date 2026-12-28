@@ -225,13 +225,6 @@ class TestDeleteByPaths:
         assert db.get_song_count() == 3
 
 
-class TestUpdatePath:
-    def test_updates_file_path(self, db):
-        db.insert_songs([{"file_path": "/songs/old.mp4", "youtube_id": None, "format": "mp4"}])
-        db.update_path("/songs/old.mp4", "/songs/new.mp4")
-        assert db.get_all_song_paths() == ["/songs/new.mp4"]
-
-
 class TestUpdatePaths:
     def test_batch_moves(self, db):
         db.insert_songs(

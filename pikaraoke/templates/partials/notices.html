@@ -1,6 +1,6 @@
 {# What Live asks or warns about. Fetched again every few seconds by console.js. #}
 {% if missing_sound %}
-<a class="notice" href="{{ url_for('info.info', tab='screens') }}"><b>{{ missing_sound }} isn't connected.</b> The sound is using this computer's normal output.</a>
+<a class="notice" href="{{ url_for('info.info', tab='sound') }}"><b>{{ missing_sound }} isn't connected.</b> The sound is using this computer's normal output.</a>
 {% endif %}
 {% if displays %}
 <div class="notice">
@@ -21,5 +21,5 @@
 </div>
 {% endif %}
 {% if not admin_password_set %}
-<a class="notice is-quiet" href="{{ url_for('info.info', tab='general') }}"><b>Guests can use these controls too.</b> Set a host PIN to keep them to yourself.</a>
+<a class="notice is-quiet" href="{{ url_for('info.info', tab='controls') }}"><b>Want to host from a phone?</b> Set a host PIN first.</a>
 {% endif %}

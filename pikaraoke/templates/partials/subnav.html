@@ -8,6 +8,14 @@
 </nav>
 {% endmacro %}
 
+{% macro library_nav(current) %}
+{{ subnav("Songs", [
+  ("Song list", url_for("files.browse"), current == "list"),
+  ("Manage" ~ (" (over the space limit)" if over_limit() else ""), url_for("library.library"), current == "manage"),
+  ("Make a version", url_for("console.make_page"), current == "make"),
+]) }}
+{% endmacro %}
+
 {% macro history_nav(current, host) %}
 {# Guests only have the one page, so there is nothing to switch between. #}
 {% if host %}

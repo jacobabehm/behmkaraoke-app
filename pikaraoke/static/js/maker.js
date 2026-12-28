@@ -35,9 +35,10 @@ window.KaraokeMaker = (function () {
         $("<div>").append($("<div>").text(c.title), $('<span class="muted">').text(`${c.channel}, ${c.duration} `),
           $('<a target="_blank" rel="noopener">Listen</a>').attr("href", "https://www.youtube.com/watch?v=" + c.video_id)),
         $('<button class="button is-small">Make it</button>').on("click", () =>
-          post("/console/maker", { ...song, video_id: c.video_id, lyrics_id: c.lyrics_id }).done(() => {
-            $("#maker-choices").empty();
+          post("/console/maker", { ...song, video_id: c.video_id, lyrics_id: c.lyrics_id, replaces: form.dataset.replaces || "" }).done(() => {
+            $("#maker-choices, #maker-replaces").empty().filter("p").remove();
             $("#maker-note").text("");
+            delete form.dataset.replaces;
             poll();
           })))));
     }).fail((xhr) => $("#maker-note").text((xhr.responseJSON || {}).error || "That did not work. Try again."))

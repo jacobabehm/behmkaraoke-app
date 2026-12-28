@@ -121,7 +121,9 @@ class TestPublicPlayLog:
     of the page. Everything around it stays with the host."""
 
     def test_guests_can_read_the_log(self, client, karaoke):
-        karaoke.play_history.get_plays.return_value = [{"id": 1, "song": "A Song"}]
+        karaoke.play_history.get_plays.return_value = [
+            {"id": 1, "song": "A Song", "file_path": None}
+        ]
         karaoke.song_names.parts.return_value = ("A Song", "")
         karaoke.play_history.count_plays.return_value = 1
 

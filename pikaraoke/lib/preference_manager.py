@@ -35,19 +35,30 @@ class PreferenceManager:
         "disable_bg_music": False,
         "bg_music_volume": 0.3,
         "disable_bg_video": False,
+        "default_visual": "off",
+        "lyrics_sung_color": "#ffb73d",
+        "lyrics_color": "#ffffff",
+        "lyrics_font": "Adwaita Sans",
+        "lyrics_size": "normal",
         "limit_user_songs_by": 0,
         "enable_fair_queue": False,
         "cdg_pixel_scaling": False,
         "avsync": 0,
         "browse_results_per_page": 100,
         "show_splash_clock": False,
+        # Visuals behind the logo, instead of the background video.
+        "logo_visuals": False,
+        "quick_controls": True,
+        # How much of the picture shows through the strip and the full controls, in percent.
+        "quick_controls_clear": 5,
+        "drawer_clear": 0,
+        "slim_player": True,
         "hide_session_name": False,
         "hide_logo": False,
-        "enable_title_tidy": False,
         "enable_folder_browsing": False,
         "metadata_provider": "itunes",
         "itunes_search_country": "US",
-        "suggestion_name_order": "artist_title",
+        "library_limit_gb": 0,  # 0 is no limit
     }
 
     def __init__(self, config_file_path: str = "config.ini", target: object | None = None) -> None:

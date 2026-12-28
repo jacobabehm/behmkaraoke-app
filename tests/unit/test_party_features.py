@@ -53,7 +53,7 @@ class TestFavorites:
     def test_survive_a_rename_and_go_with_a_deleted_song(self, db):
         favorites = Favorites(db)
         favorites.set("Sam", "/a.mp4", True)
-        db.update_path("/a.mp4", "/c.mp4")
+        db.update_paths([("/a.mp4", "/c.mp4")])
         assert set(favorites.keys_for("Sam")) == {"/c.mp4"}
         db.delete_by_path("/c.mp4")
         assert favorites.keys_for("Sam") == {}
@@ -367,30 +367,15 @@ class TestPermissions:
         if status == 200:  # the singer's favorite, even when the host changed it
             k.favorites.save_key.assert_called_once_with("Sam B", "/a.mp4", -3)
 
-    @pytest.mark.parametrize(
-        "address, password_set, status",
-        [("127.0.0.1", False, 200), ("192.168.2.9", False, 403), ("192.168.2.9", True, 200)],
-    )
-    def test_guests_cannot_put_the_home_wifi_on_screen(self, address, password_set, status):
+    def test_guests_cannot_put_the_home_wifi_on_screen(self):
         client = make_route_app(console_bp, []).test_client()
-        k = MagicMock()
-        module = "pikaraoke.routes.console."
         with (
-            patch(module + "is_admin", return_value=True),
-            patch(module + "get_admin_auth") as auth,
-            patch(module + "get_karaoke_instance", return_value=k),
-            patch(module + "broadcast_event"),
-            patch(module + "jsonify", return_value="{}"),
+            patch("pikaraoke.routes.console.is_admin", return_value=False),
+            patch("pikaraoke.routes.console.get_karaoke_instance") as k,
         ):
-            auth.return_value.is_password_set.return_value = password_set
-            k.guest_wifi.network.uuid = "u-home"
-            response = client.post(
-                "/console/guest_wifi",
-                data={"network": "u-home", "show": "password"},
-                environ_base={"REMOTE_ADDR": address},
-            )
-        assert response.status_code == status
-        assert k.guest_wifi.choose.called == (status == 200)
+            form = {"network": "u-home", "show": "password"}
+            assert client.post("/console/guest_wifi", data=form).status_code == 403
+        k.assert_not_called()
 
     @pytest.mark.parametrize("path", ["/console", "/make"])
     def test_guests_get_a_login_that_returns_to_the_page_they_wanted(self, path):

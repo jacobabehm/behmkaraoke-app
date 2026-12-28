@@ -2,6 +2,7 @@
 
 import threading
 from pathlib import Path, PurePath
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 from urllib.parse import quote
 
@@ -12,7 +13,7 @@ from flask_babel import Babel
 from pikaraoke.lib.events import EventSystem
 from pikaraoke.lib.preference_manager import PreferenceManager
 from pikaraoke.lib.queue_manager import QueueManager
-from pikaraoke.lib.song_display import SongNames
+from pikaraoke.lib.song_display import read_name
 from pikaraoke.lib.song_manager import SongManager
 
 PIKARAOKE_PACKAGE = Path(__file__).resolve().parent.parent / "pikaraoke"
@@ -37,6 +38,7 @@ _BASE_TEMPLATE_ENDPOINTS = [
     ("/info", "info.info"),
     ("/history", "sessions.history"),
     ("/sessions", "sessions.sessions"),
+    ("/library", "library.library"),
     ("/api/sessions/singers", "sessions_api.get_singers"),
     ("/enqueue", "queue.enqueue_form"),
 ]
@@ -71,6 +73,7 @@ def make_route_app(blueprint, linked_endpoints):
         is_admin=lambda: False,
         app_version="1",
         maker_job=lambda: None,
+        over_limit=lambda: False,
         is_this_computer=lambda: False,
         is_pin_set=lambda: True,
         has_active_session=lambda: False,
@@ -101,6 +104,7 @@ class MockPlaybackController:
     is_playing: bool = False
 
     def __init__(self) -> None:
+        self.timed_words = []
         # End reasons passed to skip(), in order. Held on the instance so one
         # test cannot see another's calls.
         self.skipped_reasons: list[str] = []
@@ -211,9 +215,12 @@ class MockKaraoke:
     def __init__(self, tmp_path):
         self.song_manager = MockSongManager()
         self.favorites = MagicMock()
-        self.song_names = SongNames(lambda: [], lambda: 1)
+        self.song_names = SimpleNamespace(
+            of=lambda path: read_name(SongManager.filename_from_path(path))[:2]
+        )
         self.hold_music = MagicMock()
         self.maker = MagicMock()
+        self.visuals = MagicMock(of=lambda path: None)
         self.youtube_playlist = MagicMock()
         self.idle_screen = MagicMock()
         self.screens = None
@@ -269,7 +276,6 @@ class MockKaraoke:
     keep_awake = Karaoke.keep_awake
     get_now_playing = Karaoke.get_now_playing
     is_song_in_use = Karaoke.is_song_in_use
-    rename_song = Karaoke.rename_song
     reset_now_playing = Karaoke.reset_now_playing
     transpose_current = Karaoke.transpose_current
     send_notification = Karaoke.send_notification

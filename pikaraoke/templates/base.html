@@ -22,6 +22,11 @@
   <script>
     // The controls that slide in beside the performer screen show these same pages.
     document.documentElement.classList.toggle("in-drawer", window.parent !== window);
+    if (window.parent !== window) {
+      const clear = Number(window.parent.document.getElementById("panel")?.style.getPropertyValue("--clear") || 0);
+      document.documentElement.style.setProperty("--clear", clear);
+      document.documentElement.classList.toggle("is-clear", clear > 0);
+    }
     window.pikaraokeConfig = {
       basePath: "{{ base_path }}",
       cookiePath: "{{ cookie_path }}",
@@ -74,6 +79,11 @@
     // detached element on every call.
     var HTML_ESCAPES = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
 
+    /** The logo, for beside the title of a song from our own karaoke maker. */
+    function homemadeMark(isHomemade) {
+      return isHomemade ? ` <img class="homemade-mark" src="{{ url_for('static', filename='images/icon.png') }}" alt="BehmKaraoke version" title="BehmKaraoke version">` : "";
+    }
+
     function escapeHtml(text) {
       return text == null ? "" : String(text).replace(/[&<>"']/g, function (c) {
         return HTML_ESCAPES[c];
@@ -102,6 +112,8 @@
     }
 
     function connectSocket() {
+      // This runs again on every page change. One connection is enough.
+      if (window.socket) return;
       window.socket = io({ path: window.pikaraokeConfig.socketioPath });
       window.socket.on('connect', function() {
           console.log('Socket connected');
@@ -110,6 +122,11 @@
       window.socket.on('maker_update', function (job) {
           $("#making").prop("hidden", job.state !== "working").find("b").text(job.name).end().find("output").text(job.progress + "%");
       });
+      window.socket.on('preferences_update', function (data) {
+        // The server draws it, large or slim.
+        if (data.key === "slim_player" && document.querySelector(".deck [data-play], #player, .settings")) window.location.reload();
+      });
+      window.socket.on('library_changed', function () { window.dispatchEvent(new Event('library-changed')); });
       window.socket.on('disconnect', function() {
           console.log('Socket disconnected');
       });
@@ -471,7 +488,7 @@
         {% else %}
         <a class="navbar-item" data-paths="queue" href="{{ url_for('queue.queue') }}"><i class="icon-list-numbered"></i><span>Queue</span></a>
         {% endif %}
-        <a class="navbar-item" data-paths="browse make files batch-song-renamer" href="{{ url_for('files.browse') }}"><i class="icon-music"></i><span>Songs</span></a>
+        <a class="navbar-item" data-paths="browse make files library" href="{{ url_for('files.browse') }}"><i class="icon-music"></i><span>Songs</span></a>
         <a class="navbar-item" data-paths="favorites" href="{{ url_for('files.favorites') }}"><b class="heart">&#9829;</b><span>Favorites</span></a>
         <a class="navbar-item" data-paths="history sessions" href="{{ url_for('sessions.history') }}"><i class="icon-th-list"></i><span>History</span></a>
         {% if host %}
@@ -483,6 +500,17 @@
       </div>
     </aside>
     <main class="main">
+    {# Outside .box, so it stays while the pages change. #}
+    {% include 'partials/key_dialog.html' %}
+    {% if host %}
+    <script src="{{ url_for('static', filename='js/console.js') }}"></script>
+    {% if player_is_slim() %}
+    <section id="player" class="deck is-slim" aria-label="Player">
+      {% with is_transpose_enabled = player_transposes(), visuals = visual_groups %}{% include 'partials/deck.html' %}{% endwith %}
+    </section>
+    <script>HostConsole.initPlayer({ canTranspose: {{ player_transposes() | tojson }} });</script>
+    {% endif %}
+    {% endif %}
 
     {% set session_name = active_session_name() or '' %}
     {# Always in the DOM, hidden when empty, so setSessionRibbon() can show and

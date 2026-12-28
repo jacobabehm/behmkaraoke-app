@@ -5,6 +5,8 @@ import json
 import zipfile
 from types import SimpleNamespace
 
+from unittest.mock import MagicMock
+
 import pytest
 
 from pikaraoke.lib.backup import Backup, BackupError
@@ -15,6 +17,7 @@ from pikaraoke.lib.karaoke_database import KaraokeDatabase
 from pikaraoke.lib.play_history_manager import PlayHistoryManager
 from pikaraoke.lib.preference_manager import PreferenceManager
 from pikaraoke.lib.song_manager import SongManager
+from pikaraoke.lib.visuals import Visuals
 
 TUBE = "Adele - Hello---abcdefghijk.mp4"
 OWN = "Queen - Mine (BehmKaraoke Version).mp4"
@@ -29,6 +32,7 @@ class Computer:
         self.songs = SongManager(str(self.songs_dir), self.db, EventSystem())
         self.favorites = Favorites(self.db)
         self.guides = GuideVocals(self.db)
+        self.visuals = Visuals(self.db, MagicMock())
         self.history = PlayHistoryManager(db=self.db, events=EventSystem())
         self.queued = []
         downloads = SimpleNamespace(
@@ -54,6 +58,7 @@ def old(tmp_path):
         computer.favorites.set(singer, song, True)
         computer.favorites.save_key(singer, song, key)
     computer.guides.save(own, 40)
+    computer.visuals.choose(own, "storm")
     computer.preferences.set("splash_delay", 5)
     computer.preferences.set("password_hash", "hush", section="SECRETS")
     song_id, video = computer.db.get_song_identity(tube)
@@ -81,6 +86,7 @@ def test_a_new_computer_gets_everything_back(old, tmp_path):
     assert (new.songs_dir / OWN).read_bytes() == OWN.encode()
     assert new.favorites.keys_for("lee") == {own: 0}
     assert new.guides.level(own) == 40
+    assert new.visuals.choice(own) == "storm"
     assert new.preferences.get_or_default("splash_delay") == 5
     assert new.count("plays") == 1
     # The other favorite waits for its song, which may get another name this time.
@@ -141,3 +147,27 @@ def test_other_files_are_refused(old, contents, reason):
 def test_a_damaged_list_says_so(old):
     with pytest.raises(BackupError, match="damaged"):
         old.backup.restore({"settings": {}, "sessions": [{}], "plays": []})
+
+
+def test_song_names_come_along_and_typed_ones_win(old, tmp_path):
+    def named(computer, title, status):
+        computer.db.execute(
+            "UPDATE songs SET title = ?, artist = 'A', metadata_status = ?", (title, status)
+        )
+
+    def titles(computer):
+        return {row["title"] for row in computer.db.query("SELECT title FROM songs")}
+
+    named(old, "Typed", "edited")
+    file = _packed(old)
+    new = Computer(tmp_path / "new")
+    _restore(new, file)
+    new.add("Hello (Karaoke)---abcdefghijk.mp4")
+    new.backup.attach_waiting()
+    assert titles(new) == {"Typed"}
+    named(new, "Typed here", "edited")
+    _restore(new, file)
+    assert titles(new) == {"Typed here"}
+    named(new, "From iTunes", "checked")
+    _restore(new, file)
+    assert titles(new) == {"Typed"}

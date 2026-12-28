@@ -15,8 +15,9 @@ from pikaraoke.lib.current_app import (
     is_admin,
 )
 from pikaraoke.lib.idle_screen import SHUFFLE
+from pikaraoke.lib.lyric_video import FONTS
 from pikaraoke.lib.restart import can_restart
-from pikaraoke.routes.console import can_share_wifi
+from pikaraoke.lib.visuals import GROUPS
 
 _ = flask_babel.gettext
 
@@ -24,13 +25,16 @@ _ = flask_babel.gettext
 info_bp = Blueprint("info", __name__)
 
 TABS = {
-    "screens": "Screens and sound",
+    "screens": "Performer screen",
+    "controls": "Host controls",
+    "sound": "Sound",
     "music": "Between songs",
     "guests": "Guests",
-    "songs": "Song library",
-    "playback": "Playback",
-    "general": "General",
+    "songs": "Songs",
+    "system": "System",
 }
+# Bookmarks and open phones may still ask for these.
+OLD_TABS = {"playback": "system", "general": "system"}
 
 
 @info_bp.route("/info")
@@ -40,10 +44,9 @@ def info():
     site_name = get_site_name()
     url = k.url
 
-    tab = request.args.get("tab")
+    tab = OLD_TABS.get(request.args.get("tab"), request.args.get("tab"))
 
     itunes_search_country = k.preferences.get_or_default("itunes_search_country")
-    suggestion_name_order = k.preferences.get_or_default("suggestion_name_order")
     # yt-dlp
     youtubedl_version = k.youtubedl_version
 
@@ -56,7 +59,6 @@ def info():
         tabs=TABS,
         tab=tab if tab in TABS else "screens",
         wifi=k.guest_wifi,
-        can_share_wifi=can_share_wifi(),
         shuffle=SHUFFLE,
         admin=is_admin(),
         admin_password_set=get_admin_auth().is_password_set(),
@@ -76,10 +78,19 @@ def info():
         disable_bg_video=k.disable_bg_video,
         hide_notifications=k.hide_notifications,
         show_splash_clock=k.show_splash_clock,
+        quick_controls=k.quick_controls,
+        logo_visuals=k.logo_visuals,
+        quick_controls_clear=k.quick_controls_clear,
+        drawer_clear=k.drawer_clear,
+        slim_player=k.slim_player,
         hide_url=k.hide_url,
         hide_session_name=k.hide_session_name,
         hide_logo=k.hide_logo,
         hide_overlay=k.hide_overlay,
+        visuals=GROUPS,
+        default_visual=k.default_visual,
+        lyrics=k.lyric_style(),
+        fonts=FONTS,
         splash_delay=k.splash_delay,
         normalize_audio=k.normalize_audio,
         cdg_pixel_scaling=k.cdg_pixel_scaling,
@@ -91,10 +102,8 @@ def info():
         buffer_size=k.buffer_size,
         itunes_countries=ITUNES_COUNTRIES,
         itunes_search_country=itunes_search_country,
-        suggestion_name_order=suggestion_name_order,
         browse_results_per_page=k.browse_results_per_page,
         per_page_options=per_page_options(k.browse_results_per_page),
-        enable_title_tidy=k.enable_title_tidy,
         enable_folder_browsing=k.enable_folder_browsing,
         keep_awake=k.keep_awake,
         keep_awake_unsupported=keep_awake.unsupported_reason(),

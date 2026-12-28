@@ -1,0 +1,32 @@
+{% extends 'base.html' %}{% import 'partials/subnav.html' as nav %}
+
+{% block subnav %}{{ nav.library_nav("") }}{% endblock %}
+
+{% block content %}
+<section class="lyrics-editor">
+  <div>
+    <video controls playsinline preload="metadata" data-song="{{ song }}" src="{{ url_for('library.play', song=song) }}"></video>
+    <p><b>{{ name.title }}</b>{% if name.artist %}<br /><span class="muted">{{ name.artist }}</span>{% endif %}</p>
+  </div>
+  {% if problem %}
+  <div>
+    <p>{{ problem }}</p>
+    <a class="button" href="{{ url_for('library.library') }}">Back</a>
+  </div>
+  {% else %}
+  <form id="lyrics-form" data-song="{{ song }}">
+    <label for="lyrics-text">{% if own %}One line of singing per row.{% elif lyrics %}One line of singing per row. These words come from a lyrics site, so check them against the song.{% else %}Nobody has published these lyrics. Type them here, one line of singing per row.{% endif %}</label>
+    <textarea class="textarea" id="lyrics-text" rows="20" spellcheck="false" required>{{ lyrics }}</textarea>
+    <p class="muted">The words are timed to the singer's voice again, which takes about a minute, and you can keep singing meanwhile. Swearing gets its stars on screen only.</p>
+    <div class="buttons">
+      <button class="button is-primary">Save lyrics</button>
+      <a class="button" href="{{ url_for('library.library') }}">Cancel</a>
+    </div>
+  </form>
+  {% endif %}
+</section>
+<script src="{{ url_for('static', filename='js/subtitles-octopus.js') }}"></script>
+<script src="{{ url_for('static', filename='js/draw-subtitles.js') }}"></script>
+<script src="{{ url_for('static', filename='js/library.js') }}"></script>
+<script>LibraryPage.initLyrics("{{ url_for('console.make_page') }}");</script>
+{% endblock %}

@@ -179,37 +179,6 @@ class TestSongListIteration:
         assert bool(sl) is True
 
 
-class TestSongListRename:
-    """Tests for SongList rename operation."""
-
-    def test_rename_valid(self, tmp_path):
-        """Test renaming a song to a valid path."""
-        sl = SongList()
-        old_file = tmp_path / "old.mp4"
-        new_file = tmp_path / "new.mp4"
-        old_file.touch()
-        new_file.touch()
-
-        sl.add(str(old_file))
-        result = sl.rename(str(old_file), str(new_file))
-
-        assert result is True
-        assert str(old_file) not in sl
-        assert str(new_file) in sl
-
-    def test_rename_to_invalid_fails(self, tmp_path):
-        """Test renaming to invalid path preserves the old entry."""
-        sl = SongList()
-        old_file = tmp_path / "old.mp4"
-        old_file.touch()
-        sl.add(str(old_file))
-
-        result = sl.rename(str(old_file), "/nonexistent/new.mp4")
-
-        assert result is False
-        assert str(old_file) in sl  # Old path preserved on failure
-
-
 class TestSongListCacheInvalidation:
     """Tests for SongList cache behavior."""
 
@@ -343,20 +312,4 @@ class TestVersion:
     def test_update_bumps(self):
         sl = SongList()
         sl.update(["/songs/a.mp4", "/songs/b.mp4"])
-        assert sl.version == 1
-
-    def test_rename_bumps(self, tmp_path):
-        old = tmp_path / "Old---abc12345678.mp4"
-        new = tmp_path / "New---abc12345678.mp4"
-        new.write_text("fake")
-        sl = SongList()
-        sl.add(str(old))
-        assert sl.rename(str(old), str(new)) is True
-        assert sl.version == 2
-
-    def test_failed_rename_does_not_bump(self):
-        """rename() rejects an invalid new path before mutating, so nothing changed."""
-        sl = SongList()
-        sl.add("/songs/old.mp4")
-        assert sl.rename("/songs/old.mp4", "/songs/missing.mp4") is False
         assert sl.version == 1

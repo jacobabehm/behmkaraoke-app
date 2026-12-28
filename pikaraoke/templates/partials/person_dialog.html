@@ -14,7 +14,7 @@
     {% if is_this_computer() %}
     <p class="muted">This is the karaoke computer, so it always has the host controls.</p>
     {% elif not is_pin_set() %}
-    <p class="muted">Everyone is a host until you set a PIN in <a href="{{ url_for('info.info', tab='general') }}">Settings</a>.</p>
+    <p class="muted">To host from this phone, first set a PIN on the karaoke computer, in Settings &gt; General.</p>
     {% elif is_admin() %}
     <p class="muted">You are logged in as host on this device.</p>
     <form action="{{ url_for('admin.logout') }}" method="post"><button class="button">Log out as host</button></form>

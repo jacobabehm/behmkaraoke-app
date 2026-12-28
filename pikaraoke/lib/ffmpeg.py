@@ -37,6 +37,7 @@ def build_ffmpeg_cmd(
     avsync: float = 0,
     cdg_pixel_scaling: bool = False,
     guide_vocal: bool | None = None,
+    has_picture: bool = True,
 ) -> Any:
     """Build an ffmpeg command for transcoding media.
 
@@ -52,6 +53,7 @@ def build_ffmpeg_cmd(
         cdg_pixel_scaling: Enable pixel scaling for CDG rendering.
         guide_vocal: For a file with a guide vocal as its second sound track, whether
             to send it along as two more channels. None for a file without one.
+        has_picture: False for a song whose words the performer screen draws.
 
     Returns:
         ffmpeg stream object ready to execute with run_async().
@@ -109,6 +111,9 @@ def build_ffmpeg_cmd(
             video = video.filter("scale", -1, 720, flags="neighbor")
     else:
         video = input.video
+    # Only for a song that has something to see
+    tracks = [audio, video] if has_picture else [audio]
+    picture = {"fps_mode": "cfr", "vcodec": vcodec, "video_bitrate": vbitrate}
 
     # Build output based on format
     if force_mp4_encoding:
@@ -116,16 +121,14 @@ def build_ffmpeg_cmd(
             "+faststart" if buffer_fully_before_playback else "frag_keyframe+default_base_moof"
         )
         output = ffmpeg.output(
-            audio,
-            video,
+            *tracks,
             fr.output_file,
-            vcodec=vcodec,
             acodec=acodec,
             preset="veryfast",
             listen=1,
             f="mp4",
-            video_bitrate=vbitrate,
             movflags=movflags,
+            **({"vcodec": vcodec, "video_bitrate": vbitrate} if has_picture else {}),
             **({"pix_fmt": "yuv420p"} if is_cdg else {}),
         )
     else:
@@ -134,10 +137,8 @@ def build_ffmpeg_cmd(
         # - mp4: Stream concatenates init + segments for progressive playback
         # - hls: Browser requests segments via .m3u8 playlist
         output = ffmpeg.output(
-            audio,
-            video,
+            *tracks,
             fr.output_file,
-            vcodec=vcodec,
             acodec="aac",
             audio_bitrate="384k" if guide_vocal else "192k",
             ac=4 if guide_vocal else 2,  # Force stereo
@@ -150,13 +151,10 @@ def build_ffmpeg_cmd(
             hls_segment_type="fmp4",
             hls_fmp4_init_filename=fr.init_filename,
             hls_segment_filename=fr.segment_pattern,
-            video_bitrate=vbitrate,
             # CDG needs pix_fmt for proper color space
             **({"pix_fmt": "yuv420p"} if is_cdg else {}),
-            **{
-                "fps_mode": "cfr",
-                "avoid_negative_ts": "make_zero",
-            },
+            **(picture if has_picture else {}),
+            avoid_negative_ts="make_zero",
         )
 
     args = output.get_args()

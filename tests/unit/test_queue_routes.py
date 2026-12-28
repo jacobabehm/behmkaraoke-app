@@ -86,7 +86,7 @@ class TestQueueApiContract:
                 "semitones": 0,
             }
         ]
-        mock_karaoke.song_names.parts.return_value = ("Song", "Artist")
+        mock_karaoke.song_names.of.return_value = ("Song", "Artist")
         mock_get_instance.return_value = mock_karaoke
 
         response = client.get("/get_queue")
@@ -101,6 +101,7 @@ class TestQueueApiContract:
         assert "file" in item
         assert "title" in item
         assert "semitones" in item
+        assert item["homemade"] is False
 
     @patch("pikaraoke.routes.queue.get_karaoke_instance")
     def test_get_queue_empty_returns_empty_array(self, mock_get_instance, client):

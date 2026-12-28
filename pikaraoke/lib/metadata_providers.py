@@ -18,9 +18,8 @@ from pikaraoke.lib.metadata_parser import (
     _SPECIAL_VERSION_RE,
     ATTRIBUTION_CONNECTORS,
     is_discardable_qualifier,
-    normalize_for_comparison,
+    normalize_for_matching,
     regex_tidy,
-    remove_accents,
     sanitize_filename,
 )
 
@@ -45,15 +44,6 @@ _PAREN_CONTENT_RE = re.compile(r"\s*(?:\([^)]*\)|\[[^\]]*\])")
 _PAREN_EXTRACT_RE = re.compile(r"(?:\(([^)]*)\)|\[([^\]]*)\])")
 
 _LEADING_CONJUNCTION_RE = re.compile(r"^(?:and|with)\s+", re.IGNORECASE)
-
-
-# Matches 3+ single letters separated by spaces (e.g. "d i v o r c e" from "D.I.V.O.R.C.E.")
-_SINGLE_LETTER_SEQ_RE = re.compile(r"\b([a-z](?:\s[a-z]){2,})\b")
-
-_WHITESPACE_RE = re.compile(r"\s+")
-
-# Stylized character substitutions used by artists (P!nk -> Pink, Ke$ha -> Kesha)
-_STYLIZED_CHARS = str.maketrans({"!": "i", "$": "s"})
 
 
 def _fix_ssl_recursion() -> None:
@@ -130,7 +120,11 @@ class ITunesProvider:
         }
 
     def search(self, query: str, limit: int = 5, max_retries: int = 0) -> list[dict]:
-        """Search iTunes for tracks matching a query.
+        """Search iTunes for tracks matching a query, with an empty list when that fails."""
+        return self.find(query, limit, max_retries) or []
+
+    def find(self, query: str, limit: int = 5, max_retries: int = 0) -> list[dict] | None:
+        """Search iTunes for tracks matching a query. None when it gave no answer.
 
         Args:
             max_retries: Number of retry attempts for transient failures (timeouts,
@@ -156,10 +150,10 @@ class ITunesProvider:
                 if attempt < max_retries:
                     self._backoff(attempt, query, "timeout")
                     continue
-                return []
+                return None
             except requests.exceptions.RequestException as e:
                 logging.error("iTunes API request failed for query: %s: %s", query, e)
-                return []
+                return None
             finally:
                 self._record_request()
 
@@ -170,26 +164,26 @@ class ITunesProvider:
                 if attempt < max_retries:
                     self._backoff(attempt, query, f"HTTP {response.status_code}")
                     continue
-                return []
+                return None
 
             if response.status_code != 200:
                 logging.warning(
                     "iTunes API returned status %d for query: %s", response.status_code, query
                 )
-                return []
+                return None
 
             try:
                 data = response.json()
             except requests.exceptions.JSONDecodeError:
                 logging.error("iTunes API returned invalid JSON for query: %s", query)
-                return []
+                return None
 
             results = data.get("results", [])
             return [
                 self._parse_result(item) for item in results if item.get("wrapperType") == "track"
             ]
 
-        return []
+        return None
 
     def lookup(self, artist: str, title: str, max_retries: int = ITUNES_MAX_RETRIES) -> dict | None:
         """Single best match for a known artist/title pair.
@@ -222,29 +216,6 @@ def get_provider(preferences, country: str | None = None) -> MetadataProvider:
     if country is None:
         country = preferences.get("itunes_search_country", "US")
     return ITunesProvider(country=country)
-
-
-def _collapse_single_letters(match: re.Match) -> str:
-    """Collapse 'd i v o r c e' into 'divorce'."""
-    return match.group(1).replace(" ", "")
-
-
-def _normalize_for_matching(text: str) -> str:
-    """Normalize text for fuzzy matching: punctuation, case, and conjunctions.
-
-    Extends normalize_for_comparison (which handles punctuation and case) with:
-    - Comma stripping: 'Commodores, The' matches 'The Commodores'
-    - Dotted-letter collapse: 'D.I.V.O.R.C.E.' -> 'divorce', 'S.O.S.' -> 'sos'
-    - Conjunction normalization: 'Simon And Garfunkel' matches 'Simon & Garfunkel'
-    """
-    text = text.translate(_STYLIZED_CHARS)
-    normalized = remove_accents(normalize_for_comparison(text))
-    normalized = normalized.replace(",", "")
-    # Collapse single-letter sequences separated by spaces (from dotted acronyms
-    # like "D.I.V.O.R.C.E." which normalize_for_comparison turns into "d i v o r c e")
-    normalized = _SINGLE_LETTER_SEQ_RE.sub(_collapse_single_letters, normalized)
-    normalized = _WHITESPACE_RE.sub(" ", normalized).strip()
-    return normalized
 
 
 def _words_near_match(w1: str, w2: str) -> bool:
@@ -299,7 +270,7 @@ def _matches_field(part_norm: str, field_norm: str) -> bool:
 def _normalize_query_parts(query: str) -> list[tuple[str, str]]:
     """Split and normalize a query into (raw, normalized) pairs."""
     return [
-        (p.strip(), _normalize_for_matching(p.strip()))
+        (p.strip(), normalize_for_matching(p.strip()))
         for p in query.lower().split(" - ", 1)
         if p.strip()
     ]
@@ -323,8 +294,8 @@ def _suggestion_score(
     title_base = _PAREN_CONTENT_RE.sub("", title_lower).strip()
 
     # Normalize conjunctions for matching ("and"/"&"/etc.)
-    artist_norm = _normalize_for_matching(artist_lower)
-    title_norm = _normalize_for_matching(title_base)
+    artist_norm = normalize_for_matching(artist_lower)
+    title_norm = normalize_for_matching(title_base)
 
     artist_matched = False
     title_matched = False
@@ -379,7 +350,7 @@ def _suggestion_score(
     # Bonus if the featuring artist appears in the result title
     # Normalize both sides so "and" matches "&" and accents are ignored
     if featuring_norm:
-        title_full_norm = _normalize_for_matching(title_lower)
+        title_full_norm = normalize_for_matching(title_lower)
         if featuring_norm in title_full_norm:
             score += 12
 
@@ -451,7 +422,7 @@ def _has_disqualifying_qualifier(title: str) -> bool:
 
 # The attribution phrases as they survive normalization, for reading a filename
 # that names its artist in prose: "Cry Me a River made famous by Julie London".
-_ATTRIBUTION_CONNECTORS_NORM = [_normalize_for_matching(c) for c in ATTRIBUTION_CONNECTORS]
+_ATTRIBUTION_CONNECTORS_NORM = [normalize_for_matching(c) for c in ATTRIBUTION_CONNECTORS]
 _LEADING_ATTRIBUTION_RE = re.compile(r"^(?:" + "|".join(_ATTRIBUTION_CONNECTORS_NORM) + r")\s+")
 
 
@@ -486,12 +457,12 @@ def _exact_match_artist_first(
     if len(query_parts_norm) not in (1, 2):
         return None
     title_lower = result.get("title", "").lower()
-    carried = {_normalize_for_matching(q) for q in _extract_qualifier_texts(name.lower())}
+    carried = {normalize_for_matching(q) for q in _extract_qualifier_texts(name.lower())}
     qualifiers = _disqualifying_qualifiers(title_lower)
-    if any(_normalize_for_matching(q) not in carried for q in qualifiers):
+    if any(normalize_for_matching(q) not in carried for q in qualifiers):
         return None
-    artist_norm = _normalize_for_matching(result.get("artist", "").lower())
-    title_norm = _normalize_for_matching(_PAREN_CONTENT_RE.sub("", title_lower).strip())
+    artist_norm = normalize_for_matching(result.get("artist", "").lower())
+    title_norm = normalize_for_matching(_PAREN_CONTENT_RE.sub("", title_lower).strip())
     if not artist_norm or not title_norm:
         return None
     # Both forms of the title. A filename already carrying the credit iTunes
@@ -499,7 +470,7 @@ def _exact_match_artist_first(
     # whole title, not only what is left once the brackets come off. Comparing a
     # bracketed query part against a stripped title is what stopped this feature
     # recognising the very names it renames songs to.
-    titles = (title_norm, _normalize_for_matching(title_lower))
+    titles = (title_norm, normalize_for_matching(title_lower))
     if len(query_parts_norm) == 1:
         # A query with no separator confirms both fields only when it is exactly
         # the two of them, nothing left over: "CAKE I Will Survive" and "Cry Me a
@@ -617,7 +588,7 @@ def _deduplicate_suggestions(
     Returns (score, reason, result) tuples sorted by score descending.
     """
     query_parts_norm = _normalize_query_parts(query)
-    featuring_norm = _normalize_for_matching(featuring) if featuring else ""
+    featuring_norm = normalize_for_matching(featuring) if featuring else ""
     best: dict[tuple[str, str], tuple[int, int, str, dict]] = {}
     for r in results:
         key = (r.get("artist", "").lower(), r.get("title", "").lower())
@@ -658,8 +629,7 @@ def suggest_metadata(
         artist_first: Render each suggestion as "Artist - Title" rather than
             "Title - Artist". The library's naming convention, not the current
             filename's, so suggestions pull an untidy library into line. It also
-            decides which order scores 100, so the default mirrors the
-            "artist_title" default of the suggestion_name_order preference.
+            decides which order scores 100, so the default is the library's own.
     """
     if provider is None:
         provider = ITunesProvider()

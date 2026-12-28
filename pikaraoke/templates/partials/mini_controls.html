@@ -1,0 +1,31 @@
+{# What is left of the controls while they are closed. js/mini-controls.js fills it in. #}
+<section id="mini" style="--clear: {{ quick_controls_clear }}"{% if not quick_controls %} class="is-off"{% endif %} aria-label="Quick controls">
+  <div class="mini-more"><div>
+    <label class="mini-pin" title="Keep open"><input data-mini="keep" type="checkbox" role="switch" aria-label="Keep open" />
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3h8v2l-1 1v5l3 3v2h-5v5l-1 1-1-1v-5H6v-2l3-3V6L8 5z" /></svg></label>
+    <div data-when="idle"><b>The stage is open</b><small>Pick a song and it starts right away.</small></div>
+    <div data-when="playing" hidden>
+      <b data-mini="singer"></b><span data-mini="song"></span><small data-mini="artist"></small><small data-mini="time"></small>
+    </div>
+    <div class="mini-buttons" data-when="playing" hidden>
+      <button data-mini-do="restart" aria-label="Restart"><i class="icon-to-start"></i></button>
+      <button data-mini-do="pause" aria-label="Pause"><i class="icon-pause"></i></button>
+      <button data-mini-do="skip" aria-label="Skip"><i class="icon-to-end"></i></button>
+    </div>
+    <div class="mini-buttons" data-when="key" hidden>
+      <button data-mini-key="-1" aria-label="Lower the key">&minus;</button>
+      <output data-mini="key">Key</output>
+      <button data-mini-key="1" aria-label="Raise the key">+</button>
+    </div>
+    <label>Volume <input data-mini="volume" type="range" min="0" max="1" step="0.025" /></label>
+    <label data-when="guide" hidden>Guide vocal <input data-mini="guide" type="range" min="0" max="100" step="5" /></label>
+    <label data-when="visual" hidden>Visuals
+      <select data-mini="visual"><option value="">Same as in Settings</option>{% include 'partials/visual_options.html' %}</select></label>
+    <div class="mini-lineup" data-when="next" hidden><small>Next up<span data-mini="waiting"></span></small><ol data-mini="lineup" tabindex="0" aria-label="Lineup"></ol></div>
+    <div class="mini-buttons mini-foot"><button data-mini-do="add"><i class="icon-plus"></i> Add a song</button></div>
+  </div></div>
+  <div class="mini-rail" data-mini="rail">
+    <button class="mini-open" data-mini-do="open">Controls</button>
+  </div>
+  <span class="mini-joined" data-mini="joined" role="status"></span>
+</section>

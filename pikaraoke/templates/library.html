@@ -1,0 +1,63 @@
+{% extends 'base.html' %}{% import 'partials/subnav.html' as nav %}
+
+{% block subnav %}{{ nav.library_nav("manage") }}{% endblock %}
+
+{% block content %}
+<section id="library" class="library">
+  {% include 'partials/singer_field.html' %}
+  <div class="library-tools">
+    <input id="library-search" class="input" type="search" placeholder="Title or artist" aria-label="Search the library" autocomplete="off" />
+    <button type="button" class="button is-small" id="library-filter" aria-expanded="false" aria-controls="library-panel">Filter</button>
+    <span class="library-sort">
+      <select id="library-sort" aria-label="Sort by"></select>
+      <button type="button" class="button is-small" id="library-direction"></button>
+    </span>
+  </div>
+  <form id="library-panel" class="library-panel" aria-label="Filter" hidden></form>
+  <div id="library-tags" class="library-tags" hidden></div>
+  <div class="list-bar">
+  <label class="library-head"><input type="checkbox" id="library-all" /> Select all</label>
+  <form id="library-space" class="library-space" hidden>
+    <span role="status"></span>
+    <label>Space limit <input class="input" type="number" min="0" max="1000000" step="any" inputmode="decimal" placeholder="None" /> GB</label>
+    <button type="button" class="button is-small is-primary" hidden>Choose what to delete</button>
+  </form>
+  </div>
+  <div id="library-picked" class="library-picked" hidden>
+    <span role="status"></span>
+    <button class="button is-small" id="library-clear">Clear</button>
+    <button class="button is-small is-danger" id="library-delete">Delete</button>
+  </div>
+  <div id="library-list"><p class="empty-note">Loading...</p></div>
+  <datalist id="library-artists"></datalist>
+  <div id="library-menu" popover></div>
+</section>
+
+<dialog id="library-preview" class="library-dialog" aria-label="Preview">
+  <video controls playsinline></video>
+  <iframe title="YouTube preview" allow="autoplay; encrypted-media; fullscreen" referrerpolicy="strict-origin-when-cross-origin" hidden></iframe>
+  <p class="muted" role="status"></p>
+  <form method="dialog" class="dialog-actions"><button class="button">Close</button></form>
+</dialog>
+
+<dialog id="library-replace" class="library-dialog" aria-labelledby="library-replace-title">
+  <h2 id="library-replace-title"></h2>
+  <p class="muted">Favorites, saved keys and history move to the new version. The old video is deleted once the new one is here.</p>
+  <form id="library-versions-form" class="library-tools">
+    <input class="input" aria-label="Search YouTube" autocomplete="off" required />
+    <button class="button is-primary">Search</button>
+  </form>
+  <p class="muted" id="library-versions-note" role="status"></p>
+  <ul id="library-versions"></ul>
+  <div id="library-own" class="library-own">
+    <span><b>None of these any good?</b><small>Remove the singer from the original recording instead.</small></span>
+    <button type="button" class="button">Make our own</button>
+  </div>
+  <form method="dialog" class="dialog-actions"><button class="button">Close</button></form>
+</dialog>
+
+<script src="{{ url_for('static', filename='js/subtitles-octopus.js') }}"></script>
+<script src="{{ url_for('static', filename='js/draw-subtitles.js') }}"></script>
+<script src="{{ url_for('static', filename='js/library.js') }}"></script>
+<script>LibraryPage.init();</script>
+{% endblock %}

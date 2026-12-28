@@ -78,5 +78,6 @@ if [ $? = 75 ]; then
   kill "$window" 2>/dev/null
   for _ in $(seq 20); do kill -0 "$window" 2>/dev/null || break; sleep 0.25; done
   kill -KILL "$window" 2>/dev/null
+  "$project/.venv/bin/python" "$project/scripts/update.py" "$data" >> "$log" 2>&1
   exec "$0"
 fi

@@ -12,12 +12,13 @@ from marshmallow import Schema, fields, validate
 
 from pikaraoke.constants import MAX_SEMITONES
 from pikaraoke.lib.current_app import (
-    device_singer,
     broadcast_event,
+    device_singer,
     get_karaoke_instance,
     get_site_name,
     is_admin,
 )
+from pikaraoke.lib.karaoke_maker import is_homemade
 
 _ = flask_babel.gettext
 
@@ -80,8 +81,10 @@ def get_queue():
     k = get_karaoke_instance()
     items = []
     for item in k.queue_manager.queue:
-        song, artist = k.song_names.parts(item["title"])
-        items.append({**item, "song": song, "artist": artist})
+        song, artist = k.song_names.of(item["file"])
+        items.append(
+            {**item, "song": song, "artist": artist, "homemade": is_homemade(item["file"])}
+        )
     return json.dumps(items)
 
 

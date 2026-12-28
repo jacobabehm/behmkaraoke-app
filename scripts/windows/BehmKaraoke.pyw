@@ -196,6 +196,15 @@ def run_once(browser: str) -> bool:
         stop(app, 10)
 
 
+def update_waits() -> bool:
+    """Install the version that the app has downloaded, if there is one."""
+    sys.path.insert(0, str(PROJECT / "scripts"))
+    os.environ["PATH"] = fresh_path()
+    import update
+
+    return update.install(DATA)
+
+
 def main() -> None:
     DATA.mkdir(parents=True, exist_ok=True)
     browser = find_browser()
@@ -206,7 +215,10 @@ def main() -> None:
     if port_taken():
         complain("Another program is using its port. Close that one first.")
     while run_once(browser):
-        pass
+        if update_waits():
+            # The new version may bring a new launcher.
+            subprocess.Popen([sys.executable, __file__])
+            return
 
 
 if __name__ == "__main__":

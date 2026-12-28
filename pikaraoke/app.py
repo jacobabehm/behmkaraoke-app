@@ -37,16 +37,17 @@ from pikaraoke.lib.get_platform import get_platform, has_js_runtime, is_windows
 from pikaraoke.lib import restart, screens
 from pikaraoke.lib.compression import compress
 from pikaraoke.lib.url_prefix import BasePathMiddleware
+from pikaraoke.lib.visuals import GROUPS
 from pikaraoke.lib.youtube_dl import upgrade_youtubedl
 from pikaraoke.routes.admin import admin_bp
 from pikaraoke.routes.background_music import background_music_bp
-from pikaraoke.routes.batch_song_renamer import batch_song_renamer_bp
 from pikaraoke.routes.console import console_bp
 from pikaraoke.routes.controller import controller_bp
 from pikaraoke.routes.files import files_bp
 from pikaraoke.routes.home import home_bp
 from pikaraoke.routes.images import images_bp
 from pikaraoke.routes.info import info_bp
+from pikaraoke.routes.library import library_bp
 from pikaraoke.routes.metadata_api import metadata_bp
 from pikaraoke.routes.now_playing import nowplaying_bp
 from pikaraoke.routes.preferences import preferences_bp
@@ -83,6 +84,13 @@ app.config["PIKARAOKE_BASE_PATH"] = args.base_path
 app.config["PIKARAOKE_SOCKETIO_PATH"] = socketio_path
 app.wsgi_app = BasePathMiddleware(app.wsgi_app, args.base_path)
 
+
+def _is_over_limit() -> bool:
+    """Whether the songs take more space than the host wants them to."""
+    k = get_karaoke_instance()
+    return k.library.is_over(k.preferences.get_or_default("library_limit_gb"))
+
+
 # Globals rather than per-route template args, so every page that extends
 # base.html agrees: it gates the admin-only nav links on is_admin and renders a
 # session ribbon from active_session_name, and singer_field gates KJ mode on
@@ -92,6 +100,10 @@ app.wsgi_app = BasePathMiddleware(app.wsgi_app, args.base_path)
 # because it does not exist yet at import time.
 app.jinja_env.globals.update(
     is_admin=is_admin,
+    player_is_slim=lambda: get_karaoke_instance().slim_player,
+    player_transposes=lambda: get_karaoke_instance().is_transpose_enabled,
+    visual_groups=GROUPS,
+    over_limit=_is_over_limit,
     maker_job=lambda: get_karaoke_instance().maker.status()["job"],
     # A page from before a restart runs old code against new buttons, so it reloads.
     app_version=str(int(time.time())),
@@ -136,10 +148,10 @@ _api_blueprints = [
 # Blueprints hidden from /apidocs (internal UI routes)
 _internal_blueprints = [
     console_bp,
+    library_bp,
     home_bp,
     info_bp,
     splash_bp,
-    batch_song_renamer_bp,
     sessions_bp,
 ]
 
@@ -289,8 +301,8 @@ def main() -> None:
 
     if not admin_auth.is_password_set():
         logging.info(
-            "No host PIN set: everyone on the network can control playback and "
-            "change the settings. Set one in Settings > General."
+            "No host PIN set, so only this computer has the host controls. "
+            "Set one in Settings > General to host from a phone."
         )
 
     # expose shared configuration variables to the flask app

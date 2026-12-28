@@ -20,14 +20,12 @@ def is_this_computer() -> bool:
 def is_admin() -> bool:
     """Whether this request may do what the host can.
 
-    Everyone may until a PIN is set, and the karaoke computer always may, which is
-    also how a forgotten PIN is replaced. Otherwise it takes a login through /auth.
+    The karaoke computer always may, which is also how the first PIN is set and a
+    forgotten one replaced. Anyone else has to log in with the PIN through /auth.
     """
     auth = get_admin_auth()
     return (
-        not auth.is_password_set()
-        or is_this_computer()
-        or session.get("admin") == auth.session_token
+        is_this_computer() or auth.is_password_set() and session.get("admin") == auth.session_token
     )
 
 

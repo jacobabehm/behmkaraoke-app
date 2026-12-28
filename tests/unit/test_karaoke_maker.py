@@ -1,6 +1,7 @@
 """Tests for making karaoke versions: picking a recording, laying out lyrics, running the job."""
 
 import json
+import os
 import re
 import subprocess
 import sys
@@ -11,8 +12,20 @@ import pytest
 
 from pikaraoke.lib import karaoke_maker
 from pikaraoke.lib.events import EventSystem
-from pikaraoke.lib.karaoke_maker import KaraokeMaker, MakerError, match_recordings
-from pikaraoke.lib.lyric_video import build_subtitles, censored, parse_lrc, silence_needed
+from pikaraoke.lib.karaoke_maker import WORDS_TAG, KaraokeMaker, MakerError, match_recordings
+from pikaraoke.lib.lyric_video import (
+    LyricStyle,
+    build_subtitles,
+    censored,
+    edited_lines,
+    pack,
+    parse_lrc,
+    place_unmatched,
+    silence_needed,
+    to_lrc,
+    unpack,
+    unpack_beats,
+)
 from pikaraoke.lib.youtube_dl import SearchResult
 
 LRC = "[00:10.00] Hello there\n[00:14.50]\n[01:02.25] Second line"
@@ -136,7 +149,7 @@ def test_a_song_that_starts_at_once_gets_time_to_get_ready():
     lines = _sung([0.5, 2.5])
     silence = silence_needed(lines)
     assert silence == 5.5
-    ass = build_subtitles(lines, "T", "A", silence)
+    ass = build_subtitles(unpack(pack(lines, silence), 20), "T", "A")
     assert [t for t, *_ in _events(ass, "Count")] == [3, 4, 5]
     assert _events(ass, "Title")[0][1] == _events(ass, "Lyric")[0][0] == 2
     assert silence_needed(_sung([20])) == 0
@@ -190,6 +203,9 @@ def test_added_silence_moves_the_music_along_with_the_words(tmp_path):
         if command[-1].endswith("words.json"):
             with open(command[-1], "w") as f:
                 json.dump(_sung([0.5, 2.5]), f)
+        if command[-1].endswith("beats.json"):
+            with open(command[-1], "w") as f:
+                json.dump([0.5, 1.0], f)
 
     entry = {"syncedLyrics": "[00:00.50] line0\n[00:02.50] line1", "duration": 5}
     with (
@@ -198,7 +214,10 @@ def test_added_silence_moves_the_music_along_with_the_words(tmp_path):
     ):
         maker._build(str(tmp_path), "A", "S", "x" * 11, 1)
     assert "adelay=5500:all=1" in commands[-1]
-    assert _events((tmp_path / "lyrics.ass").read_text(), "Lyric")[0][0] == 2
+    stored = next(arg for arg in commands[-1] if arg.startswith(f"{WORDS_TAG}="))
+    lines = unpack(stored.split("=", 1)[1], 20)
+    assert unpack_beats(stored.split("=", 1)[1]) == [6, 6.5]
+    assert _events(build_subtitles(lines, "T", "A"), "Lyric")[0][0] == 2
 
 
 def test_the_tuned_voice_model_is_used_only_where_it_is_installed(tmp_path):
@@ -231,7 +250,7 @@ class TestJob:
 
     def test_a_finished_song_joins_the_library(self, maker, tmp_path):
         def build(work, *_):
-            open(f"{work}/video.mp4", "w").close()
+            open(f"{work}/song.mp4", "w").close()
 
         with patch.object(maker, "_build", side_effect=build):
             maker.make("Cat Stevens", "Pop/Star", "x" * 11, 1)
@@ -275,3 +294,106 @@ class TestJob:
             maker.make("A", "B", "x" * 11, 1)
             self._wait(maker, "failed")
         assert "Removing the voice failed" in maker.status()["job"]["error"]
+
+
+def test_the_host_chooses_how_the_words_look():
+    lines = _sung([10])
+    style = LyricStyle("#112233", "#abcdef", "Saira", "large")
+    row = next(r for r in build_subtitles(lines, "T", "A", style).splitlines() if "Lyric," in r)
+    assert row.startswith("Style: Lyric,Saira,108,&H00332211,&H00EFCDAB,")
+    # Settings can be edited by hand, and a subtitle file is easy to break.
+    broken = LyricStyle("red,1,1", "", "Comic\nSans", "huge")
+    assert build_subtitles(lines, "T", "A", broken) == build_subtitles(lines, "T", "A")
+
+
+def test_words_that_were_not_stored_by_us_are_left_alone():
+    assert unpack_beats("") == unpack_beats('{"beats": 3}') == unpack_beats("[1]") == []
+    assert unpack("", 10) == unpack("A nice song", 10) == unpack('{"lines": 3}', 10) == []
+
+
+class TestEditingLyrics:
+    BEFORE = [
+        {"start": 10.0, "until": 14.0, "text": "one"},
+        {"start": 14.0, "until": 18.0, "text": "two"},
+        {"start": 18.0, "until": 30.0, "text": "three"},
+    ]
+
+    def _edit(self, text, before=None):
+        lines = edited_lines(self.BEFORE if before is None else before, text)
+        return [(line["text"], line["start"], line["until"]) for line in lines]
+
+    def test_the_same_words_keep_their_times(self):
+        assert self._edit("one\n\n two \nthree") == [
+            ("one", 10, 14),
+            ("two", 14, 18),
+            ("three", 18, 30),
+        ]
+
+    def test_a_corrected_line_keeps_its_time(self):
+        assert self._edit("one\ntoo\nthree")[1] == ("too", 14, 18)
+
+    def test_an_added_line_is_looked_for_around_its_neighbors(self):
+        assert self._edit("one\nwhoa\ntwo\nthree")[1] == ("whoa", 10, 14)
+        assert self._edit("whoa\none\ntwo\nthree")[0] == ("whoa", 0, 10)
+        assert self._edit("one\ntwo\nthree\nwhoa")[3] == ("whoa", 18, 30)
+
+    def test_a_removed_line_leaves_the_others_alone(self):
+        assert self._edit("one\nthree") == [("one", 10, 14), ("three", 18, 30)]
+
+    def test_words_without_known_times_have_none(self):
+        assert self._edit("la\nla", []) == [("la", None, None)] * 2
+        unknown = [{"start": None, "until": None, "text": "one"}]
+        assert self._edit("whoa\none", unknown) == [("whoa", None, None), ("one", None, None)]
+
+    def test_unheard_lines_share_the_time_between_their_neighbors(self):
+        heard = lambda start: [("x", start, start + 1, 0.9)]
+        lines = [
+            {"start": 1.0, "until": 5.0, "text": "x", "words": heard(1.0)},
+            {"start": 1.0, "until": 9.0, "text": "a", "words": None},
+            {"start": 1.0, "until": 9.0, "text": "b", "words": None},
+            {"start": 6.0, "until": 9.0, "text": "x", "words": heard(6.0)},
+            {"start": 8.0, "until": 9.0, "text": "known", "words": None},
+        ]
+        place_unmatched(lines, 12.0)
+        assert [line["start"] for line in lines] == [1, 2, 4, 6, 8]
+
+    def test_lyrics_survive_being_stored(self):
+        lines = _sung([61.5, 70])
+        stored = parse_lrc(to_lrc(lines, 2), 100)
+        assert [(line["start"], line["until"]) for line in stored] == [(63.5, 72), (72, 100)]
+        assert [line["text"] for line in stored] == [line["text"] for line in lines]
+
+    @pytest.mark.parametrize("length, first", [(102.0, 12.0), (80.0, None)])
+    def test_published_times_only_count_for_the_same_recording(self, length, first):
+        maker = KaraokeMaker(lambda: "", EventSystem())
+        found = [{"id": 1, "syncedLyrics": "[00:10.00]one", "duration": 100}]
+        with patch.object(karaoke_maker, "_lyrics_get", return_value=found):
+            assert maker._published_lyrics("A", "T", length)[0]["start"] == first
+
+    def test_the_new_words_wait_for_the_singer_and_keeps_its_age(self, tmp_path):
+        playing = [True]
+        maker = KaraokeMaker(lambda: "", EventSystem(), lambda path: playing[0])
+        song = tmp_path / "Song (BehmKaraoke Version).mp4"
+        song.write_bytes(b"old")
+        os.utime(song, (1000, 1000))
+        maker._lyrics[str(song)] = self.BEFORE
+
+        def retime(work, *_):
+            maker._span = (0, 99)
+            with open(f"{work}/song.mp4", "wb") as f:
+                f.write(b"new")
+
+        with (
+            patch.object(karaoke_maker, "get_data_directory", return_value=str(tmp_path)),
+            patch.object(KaraokeMaker, "_python", return_value=sys.executable),
+            patch.object(maker, "_retime", side_effect=retime),
+        ):
+            maker.change_lyrics(str(song), "A", "T", "uno")
+            time.sleep(0.5)
+            assert song.read_bytes() == b"old"
+            playing[0] = False
+            deadline = time.monotonic() + 5
+            while maker.busy and time.monotonic() < deadline:
+                time.sleep(0.05)
+        assert maker.status()["job"]["state"] == "done"
+        assert song.read_bytes() == b"new" and song.stat().st_mtime == 1000

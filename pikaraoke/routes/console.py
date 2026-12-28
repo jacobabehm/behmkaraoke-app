@@ -17,11 +17,11 @@ from pikaraoke.lib.current_app import (
     get_karaoke_instance,
     get_site_name,
     is_admin,
-    is_this_computer,
 )
-from pikaraoke.lib.guest_wifi import CHOICES, HIDDEN
+from pikaraoke.lib.guest_wifi import CHOICES
 from pikaraoke.lib.hold_music import parse_link
 from pikaraoke.lib.karaoke_maker import MakerError
+from pikaraoke.lib.visuals import GROUPS
 from pikaraoke.lib.screens import OFF, UNSET, second_displays
 from pikaraoke.lib.sound_output import list_outputs
 from pikaraoke.lib.youtube_playlist import parse_playlist_link
@@ -61,6 +61,8 @@ class SongForm(Schema):
 class MakeForm(SongForm):
     video_id = fields.String(required=True, validate=validate.Regexp(r"^[\w-]{11}$"))
     lyrics_id = fields.Integer(required=True)
+    # A song that the homemade one takes the place of.
+    replaces = fields.String(load_default="")
 
 
 class GuestWifiForm(Schema):
@@ -93,6 +95,7 @@ def console():
         title="Live",
         is_transpose_enabled=k.is_transpose_enabled,
         volume=k.volume,
+        visuals=GROUPS,
         **_questions(k),
     )
 
@@ -101,7 +104,7 @@ def _questions(k: Karaoke) -> dict:
     """What Live asks or warns about, at the moment it applies."""
     ask_display = k.screens is not None and k.screens.assignment("second") == UNSET
     return {
-        "wifi": k.guest_wifi if k.guest_wifi.must_ask and can_share_wifi() else None,
+        "wifi": k.guest_wifi if k.guest_wifi.must_ask else None,
         "displays": second_displays() if ask_display else [],
         "missing_sound": k.sound_output.missing(),
         "admin_password_set": get_admin_auth().is_password_set(),
@@ -117,7 +120,14 @@ def notices():
 @console_bp.route("/make")
 def make_page():
     """The page that makes a karaoke version from a studio recording."""
-    return render_template("make.html", site_title=get_site_name(), title="Make a karaoke version")
+    k = get_karaoke_instance()
+    old = request.args.get("replaces")
+    return render_template(
+        "make.html",
+        site_title=get_site_name(),
+        title="Songs",
+        replaces=str(k.song_names.of(old)) if old in k.song_manager.songs else "",
+    )
 
 
 @console_bp.route("/console/state")
@@ -274,6 +284,23 @@ def check_youtube_playlist():
     return jsonify(success=True)
 
 
+@console_bp.route("/console/update")
+def update_status():
+    """Which version this is, and whether there is a newer one."""
+    updates = get_karaoke_instance().updates
+    if not updates.blocked():
+        updates.check()
+    return jsonify(updates.status())
+
+
+@console_bp.route("/console/update", methods=["POST"])
+def install_update():
+    """Download the newest version and restart into it."""
+    if not get_karaoke_instance().updates.install():
+        return jsonify(error="There is nothing to install right now."), 409
+    return jsonify(success=True)
+
+
 @console_bp.route("/console/backup")
 def download_backup():
     """Everything another computer needs to carry on from here, as one file."""
@@ -323,9 +350,19 @@ def find_recordings(form):
 @console_bp.arguments(MakeForm, location="form")
 def make_song(form):
     """Start making a karaoke version of the chosen recording."""
+    k = get_karaoke_instance()
+
+    def replace(new: str) -> None:
+        if form["replaces"] and k.library.replace_with(form["replaces"], new):
+            k.events.emit("library_changed")
+
     try:
-        get_karaoke_instance().maker.make(
-            form["artist"].strip(), form["title"].strip(), form["video_id"], form["lyrics_id"]
+        k.maker.make(
+            form["artist"].strip(),
+            form["title"].strip(),
+            form["video_id"],
+            form["lyrics_id"],
+            replace,
         )
     except MakerError as e:
         return jsonify(error=str(e)), 409
@@ -339,21 +376,10 @@ def cancel_song():
     return jsonify(success=True)
 
 
-def can_share_wifi() -> bool:
-    """Whether this visitor may put this computer's Wi-Fi on screen.
-
-    Without a host PIN every guest is an admin, and the network could be the
-    household's private one, so then only somebody at this computer may.
-    """
-    return get_admin_auth().is_password_set() or is_this_computer()
-
-
 @console_bp.route("/console/guest_wifi", methods=["POST"])
 @console_bp.arguments(GuestWifiForm, location="form")
 def choose_guest_wifi(form):
     """Choose what guests are shown about the network this computer is on."""
-    if form["show"] != HIDDEN and not can_share_wifi():
-        return jsonify(error="Do this on the karaoke computer, or set a host PIN first"), 403
     wifi = get_karaoke_instance().guest_wifi
     wifi.refresh()
     if wifi.network is None or wifi.network.uuid != form["network"]:

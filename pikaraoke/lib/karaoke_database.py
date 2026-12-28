@@ -247,10 +247,6 @@ class KaraokeDatabase:
         """Delete a single song by file path (UI-triggered delete)."""
         self.delete_by_paths([file_path])
 
-    def update_path(self, old_path: str, new_path: str) -> None:
-        """Update a single song's file path (UI-triggered rename)."""
-        self.update_paths([(old_path, new_path)])
-
     # ------------------------------------------------------------------
     # Metadata (app-level key-value store)
     # ------------------------------------------------------------------

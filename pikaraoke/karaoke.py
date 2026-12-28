@@ -6,7 +6,7 @@ import socket
 import threading
 import time
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 
 import qrcode
 from flask_babel import _
@@ -17,7 +17,6 @@ from pikaraoke.lib.backup import Backup
 from pikaraoke.lib.download_manager import DownloadManager
 from pikaraoke.lib.events import EventSystem
 from pikaraoke.lib.favorites import Favorites
-from pikaraoke.lib.guide_vocal import GuideVocals
 from pikaraoke.lib.ffmpeg import (
     get_ffmpeg_version,
     is_transpose_enabled,
@@ -28,30 +27,31 @@ from pikaraoke.lib.get_platform import (
     get_platform,
 )
 from pikaraoke.lib.guest_wifi import GuestWifi
+from pikaraoke.lib.guide_vocal import GuideVocals
 from pikaraoke.lib.hold_music import HoldMusic
 from pikaraoke.lib.idle_screen import IdleScreen
 from pikaraoke.lib.karaoke_database import KaraokeDatabase
-from pikaraoke.lib.karaoke_maker import KaraokeMaker
+from pikaraoke.lib.karaoke_maker import KaraokeMaker, is_homemade
 from pikaraoke.lib.keep_awake import KeepAwake
+from pikaraoke.lib.library import Library
 from pikaraoke.lib.library_scanner import LibraryScanner, ScanResult
+from pikaraoke.lib.lyric_video import LyricStyle, build_subtitles
+from pikaraoke.lib.musicbrainz import spell_artist
 from pikaraoke.lib.network import get_ip
 from pikaraoke.lib.play_history_manager import PlayHistoryManager
 from pikaraoke.lib.playback_controller import PlaybackController
 from pikaraoke.lib.preference_manager import PreferenceManager
 from pikaraoke.lib.queue_manager import QueueManager
 from pikaraoke.lib.screens import ScreenManager
-from pikaraoke.lib.song_display import SongNames
 from pikaraoke.lib.song_manager import SongManager
+from pikaraoke.lib.song_names import SongNames
 from pikaraoke.lib.sound_output import SoundOutput
+from pikaraoke.lib.updates import Updates
 from pikaraoke.lib.url_prefix import append_base_path_to_url
+from pikaraoke.lib.visuals import Visuals
 from pikaraoke.lib.youtube_dl import get_youtubedl_version
-from pikaraoke.version import __version__ as VERSION
 from pikaraoke.lib.youtube_playlist import YouTubePlaylist
-
-
-class SongInUseError(Exception):
-    """Raised when a rename targets the file playback has claimed."""
-
+from pikaraoke.version import __version__ as VERSION
 
 _URL_CHECK_SECONDS = 10
 
@@ -139,7 +139,6 @@ class Karaoke:
         show_splash_clock: bool | None = None,
         splash_delay: int | None = None,
         volume: float | None = None,
-        enable_title_tidy: bool | None = None,
         enable_folder_browsing: bool | None = None,
     ) -> None:
         """Initialize the Karaoke instance.
@@ -233,13 +232,10 @@ class Karaoke:
             self.download_path,
             db=self.db,
             events=self.events,
-            # Preference attributes are set on self by PreferenceManager.load().
-            get_title_tidy=lambda: self.enable_title_tidy,  # pylint: disable=no-member
         )
         self._scanner = LibraryScanner(self.db)
         self._sync_lock = threading.Lock()
-        # Held across "pop the next song and claim it", and by rename_song, so a
-        # rename cannot land on a song that has left the queue but is not yet claimed.
+        # Held across "pop the next song and claim it".
         self._playback_lock = threading.Lock()
 
         self.generate_qr_code()
@@ -276,6 +272,7 @@ class Karaoke:
                 self.socketio.emit("maker_update", job, namespace="/") if self.socketio else None
             ),
         )
+        self._relay_to_browser("library_changed")
         self._relay_to_browser("sync_started")
         self._relay_to_browser("sync_finished")
 
@@ -291,6 +288,7 @@ class Karaoke:
             get_saved_key=self._saved_key,
         )
         self.restarting = False
+        self.updates = Updates(self.request_restart)
         self.loading_song: dict | None = None  # the entry playback took last, ready or not
         self.queue_manager.queue = restart.take_queue()
 
@@ -298,11 +296,12 @@ class Karaoke:
         self.play_history = PlayHistoryManager(db=self.db, events=self.events)
 
         self.song_names = SongNames(
-            lambda: [self.song_manager.display_name_from_path(p) for p in self.song_manager.songs],
-            lambda: (self.song_manager.songs.version, self.enable_title_tidy),
+            self.db, self.song_manager, self._look_up_song, spell_artist, self._song_renamed
         )
+        self.song_manager.get_name = lambda path: str(self.song_names.of(path))
         self.favorites = Favorites(self.db)
         self.guide_vocals = GuideVocals(self.db)
+        self.visuals = Visuals(self.db, self.preferences)
         self.guest_wifi = GuestWifi(self.preferences)
         self.sound_output = SoundOutput(self.preferences)
         self.hold_music = HoldMusic(
@@ -319,7 +318,17 @@ class Karaoke:
         self.maker = KaraokeMaker(
             songs_dir=lambda: self.download_path,
             events=self.events,
+            is_playing=lambda path: self.playback_controller.now_playing_filename == path,
         )
+        self.library = Library(
+            self.db, self.song_manager, self.song_names, self.is_song_in_use, self._playback_lock
+        )
+        # When a song may have come free, or its new video may be here. The run loop does
+        # the replacing, since it is what takes songs off the queue.
+        self._replace_songs = threading.Event()
+        self._replace_songs.set()
+        for event in ("song_ended", "queue_update"):
+            self.events.on(event, lambda *_: self._replace_songs.set())
         # Set by app.py when the display server lets windows be placed.
         self.screens: ScreenManager | None = None
 
@@ -351,11 +360,13 @@ class Karaoke:
             logging.info("No existing database found, scanning song directory")
             result = self._scanner.scan(self.download_path)
             self._apply_scan_result(result)
+        self.song_names.start()
 
     def _apply_scan_result(self, result: ScanResult) -> None:
         """Update SongList and emit notifications after a scan."""
         if result.added or result.moved or result.deleted:
             self.song_manager.songs.update(self.db.get_all_song_paths())
+            self.song_names.wake()
             parts = [
                 label
                 for count, label in [
@@ -545,21 +556,25 @@ class Karaoke:
             or self.queue_manager.is_song_in_queue(song_path)
         )
 
-    def rename_song(self, song_path: str, new_name: str) -> str:
-        """Rename a song and carry any queue entry over to the new path.
+    def _look_up_song(self, query: str) -> list[tuple[str, str]] | None:
+        """The (title, artist) pairs iTunes has for a search, or None without an answer."""
+        # Imported late: loading it before gevent patches ssl can break HTTPS calls.
+        from pikaraoke.lib.metadata_providers import get_provider
 
-        Raises SongInUseError if playback has claimed the file.
-        """
-        with self._playback_lock:
-            if self.playback_controller.now_playing_filename == song_path:
-                raise SongInUseError(song_path)
-            new_path = self.song_manager.rename(song_path, new_name)
-            requeued = self.queue_manager.update_song_path(
-                song_path, new_path, self.song_manager.display_name_from_path(new_path)
-            )
-        if requeued:
+        results = get_provider(self.preferences).find(query, limit=15)
+        if results is None:
+            return None
+        return [(r["title"], r["artist"]) for r in results if r["title"] and r["artist"]]
+
+    def _song_renamed(self, song_path: str) -> None:
+        """Carry a song's new name to the lineup, the history and every screen."""
+        name = str(self.song_names.of(song_path))
+        song_id, _ = self.db.get_song_identity(song_path)
+        if song_id is not None:
+            self.events.emit("song_renamed", song_id, name)
+        if self.queue_manager.retitle(song_path, name):
             self.events.emit("queue_update")
-        return new_path
+        self.events.emit("now_playing_update")
 
     def knows_singer(self, name: str) -> bool:
         """Whether someone has queued, sung or saved a song under this name."""
@@ -593,6 +608,28 @@ class Karaoke:
         # Only the level: this is sent many times while somebody drags the slider.
         if self.socketio:
             self.socketio.emit("guide_level", level, namespace="/")
+
+    def lyric_style(self) -> LyricStyle:
+        """How the host wants the words of homemade songs to look."""
+        find = self.preferences.get_or_default
+        return LyricStyle(
+            str(find("lyrics_sung_color")),
+            str(find("lyrics_color")),
+            str(find("lyrics_font")),
+            str(find("lyrics_size")),
+        )
+
+    def subtitles(self, song_path: str, words: list[dict]) -> str:
+        """The words of a homemade song for the subtitle renderer in the browser."""
+        name = self.song_names.of(song_path)
+        return build_subtitles(words, name.title, name.artist, self.lyric_style())
+
+    def choose_visual(self, choice: str) -> None:
+        """Change what moves behind the current song's lyrics, from now on."""
+        playing = self.playback_controller.now_playing_filename
+        if playing and self.visuals.of(playing):
+            self.visuals.choose(playing, choice)
+            self.update_now_playing_socket()
 
     def transpose_current(self, semitones: int) -> None:
         """Change the key of the current song.
@@ -736,19 +773,25 @@ class Karaoke:
         # Get playback state from PlaybackController
         playback_state = self.playback_controller.get_now_playing()
 
-        song, artist = self.song_names.parts(playback_state["now_playing"] or "")
-        next_title, next_artist = (
-            self.song_names.parts(next_song["title"]) if next_song else ("", "")
-        )
+        playing = self.playback_controller.now_playing_filename
+        song, artist = self.song_names.of(playing) if playing else ("", "")
+        next_title, next_artist = self.song_names.of(next_song["file"]) if next_song else ("", "")
+        if self.playback_controller.timed_words:
+            # Another look is another address, so that the screens load it.
+            look = urlencode(self.lyric_style()._asdict() | {"title": song, "artist": artist})
+            playback_state["now_playing_subtitle_url"] += f"?{look}"
         return {
             **playback_state,
             "now_playing_file": self.playback_controller.now_playing_filename,
             "song": song,
             "artist": artist,
+            "homemade": bool(playing) and is_homemade(playing),
+            "visual": self.visuals.of(playing),
             "next_song": next_title,
             "next_artist": next_artist,
             "up_next": next_song["title"] if next_song else None,
             "next_user": next_song["user"] if next_song else None,
+            "waiting": len(queue),
             "volume": self.volume,
             # The splash screen never reloads, so the session name rides this
             # payload rather than being rendered once at page load.
@@ -782,6 +825,8 @@ class Karaoke:
         """
         self.song_manager.register_download(song_path)
         self.backup.attach_waiting()
+        self._replace_songs.set()
+        self.song_names.wake()
         if self.socketio:
             self.socketio.emit(
                 "song_downloaded",
@@ -826,6 +871,7 @@ class Karaoke:
                             self.playback_controller.claim(song["file"])
                     if not song:
                         continue
+                    self.visuals.draw_lots()
                     result = self.playback_controller.play_file(
                         song["file"],
                         song["user"],
@@ -845,6 +891,11 @@ class Karaoke:
                         )
                     elif result.error:
                         self.log_and_send(result.error, "danger")
+
+                if self._replace_songs.is_set():
+                    self._replace_songs.clear()
+                    if self.library.finish_replacing():
+                        self.events.emit("library_changed")
 
                 self.playback_controller.log_output()
                 self.handle_run_loop()

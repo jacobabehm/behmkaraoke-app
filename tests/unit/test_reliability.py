@@ -66,6 +66,7 @@ def test_the_hosts_window_makes_the_sound_whatever_opened_first(sockets):
 def test_an_error_in_one_song_leaves_the_loop_running():
     k = MagicMock(spec=Karaoke)
     k.url = ""
+    k._replace_songs = MagicMock(is_set=lambda: False)
     k.queue_manager = MagicMock(queue=[])
     k.playback_controller = MagicMock(is_playing=False, now_playing=None)
     k.playback_controller.log_output.side_effect = [RuntimeError("bad song"), None]

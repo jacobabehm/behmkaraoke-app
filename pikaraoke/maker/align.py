@@ -80,6 +80,8 @@ def confidence(times: list[tuple | None]) -> float:
 
 def line_times(heard: torch.Tensor, labels: dict, line: dict, times: list) -> list | None:
     """The line's times out of the whole song's, or the best to be had without them."""
+    if line["start"] is None:  # nobody knows when it is sung, so there is nothing to check
+        return None if None in times else times
     earliest, latest = line["start"] - _EARLY, line["until"] + _LATE
     if None not in times and earliest <= times[0][0] <= latest:
         return times

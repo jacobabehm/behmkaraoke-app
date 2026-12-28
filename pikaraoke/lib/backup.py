@@ -66,8 +66,11 @@ class Backup:
             return [dict(row) for row in self._db.query(sql)]
 
         songs = [
-            {"file": _name(row["file"]), "youtube_id": row["youtube_id"]}
-            for row in rows("SELECT file_path AS file, youtube_id FROM songs ORDER BY id")
+            {**row, "file": _name(row["file"])}
+            for row in rows(
+                "SELECT file_path AS file, youtube_id, title, artist, metadata_status AS named"
+                " FROM songs ORDER BY id"
+            )
         ]
         favorites = rows(
             "SELECT f.singer, s.file_path AS file, s.youtube_id, f.semitones"
@@ -77,7 +80,11 @@ class Backup:
             "SELECT s.file_path AS file, s.youtube_id, g.level"
             " FROM guide_vocals g JOIN songs s ON s.id = g.song_id"
         )
-        for entry in favorites + guides:
+        visuals = rows(
+            "SELECT s.file_path AS file, s.youtube_id, v.choice"
+            " FROM visuals v JOIN songs s ON s.id = v.song_id"
+        )
+        for entry in favorites + guides + visuals:
             entry["file"] = _name(entry["file"])
         settings = {
             section: {
@@ -95,6 +102,7 @@ class Backup:
             "songs": songs,
             "favorites": favorites,
             "guide_vocals": guides,
+            "visuals": visuals,
             "sessions": rows("SELECT uuid, name, started_at, ended_at FROM sessions ORDER BY id"),
             "plays": rows(
                 "SELECT s.uuid AS session, p.youtube_id, p.song_title, p.performer, p.played_at,"
@@ -180,6 +188,21 @@ class Backup:
                 }
                 for entry in contents["guide_vocals"]
             ]
+            # Backups from before there were any lack these.
+            waiting["visuals"] = waiting.get("visuals", []) + [
+                {
+                    "file": str(entry["file"]),
+                    "youtube_id": entry["youtube_id"],
+                    "choice": str(entry["choice"]),
+                }
+                for entry in contents.get("visuals", [])
+            ]
+            waiting["names"] = waiting.get("names", []) + [
+                {key: str(entry[key] or "") for key in ("file", "youtube_id", "title", "artist")}
+                | {"named": entry["named"]}
+                for entry in contents["songs"]
+                if entry.get("title") and entry.get("named") in ("checked", "guessed", "edited")
+            ]
             missing = self._missing(contents["songs"])
         except (KeyError, TypeError, ValueError, AttributeError) as e:
             raise BackupError("That backup is damaged, so not all of it could be read.") from e
@@ -209,7 +232,12 @@ class Backup:
                 return by_video.get(entry["youtube_id"])
             return by_name.get(entry["file"].lower())
 
-        left: dict[str, list] = {"favorites": [], "guide_vocals": []}
+        left: dict[str, list] = {
+            "favorites": [],
+            "guide_vocals": [],
+            "visuals": [],
+            "names": [],
+        }
         for entry in waiting["favorites"]:
             if (song := song_id(entry)) is None:
                 left["favorites"].append(entry)
@@ -225,6 +253,25 @@ class Backup:
             self._db.execute(
                 "INSERT OR IGNORE INTO guide_vocals (song_id, level) VALUES (?, ?)",
                 (song, entry["level"]),
+            )
+        for entry in waiting.get("visuals", []):
+            if (song := song_id(entry)) is None:
+                left["visuals"].append(entry)
+                continue
+            self._db.execute(
+                "INSERT OR IGNORE INTO visuals (song_id, choice) VALUES (?, ?)",
+                (song, entry["choice"]),
+            )
+        for entry in waiting.get("names", []):
+            if (song := song_id(entry)) is None:
+                left["names"].append(entry)
+                continue
+            # The host's own names on either computer win over what iTunes said.
+            self._db.execute(
+                "UPDATE songs SET title = ?, artist = ?, metadata_status = ? WHERE id = ?"
+                " AND (metadata_status = 'pending'"
+                " OR (? = 'edited' AND metadata_status != 'edited'))",
+                (entry["title"], entry["artist"], entry["named"], song, entry["named"]),
             )
         if left != waiting:
             self._db.set_metadata(_WAITING, json.dumps(left))

@@ -65,7 +65,7 @@ def _cached_search(query: str, _period: int) -> tuple[SearchResult, ...]:
     return tuple(get_search_results(query))
 
 
-def _youtube_search(query: str) -> tuple[SearchResult, ...]:
+def youtube_search(query: str) -> tuple[SearchResult, ...]:
     """Search YouTube, reusing an answer from the last few minutes.
 
     A room full of phones asks for the same songs, and each miss runs yt-dlp.
@@ -79,7 +79,7 @@ def search():
     return redirect(url_for("files.browse", q=request.args.get("search_string") or None))
 
 
-def _doubts(found: list[SearchResult], query: str) -> tuple[dict[str, str], set[str]]:
+def doubts(found: list[SearchResult], query: str) -> tuple[dict[str, str], set[str]]:
     """Results that are no good for singing, with the reason, and those to preview first.
 
     The stills miss the words of about one karaoke video in thirty, so a video that
@@ -105,16 +105,16 @@ def results(query):
     is_link = "youtu" in text and get_youtube_id_from_url(text) is not None
     want_karaoke = not query["non_karaoke"]
     if is_link:
-        found = list(_youtube_search(text))
+        found = list(youtube_search(text))
     else:
         found = rank(
-            list(_youtube_search(f"{text} karaoke" if want_karaoke else text)), text, want_karaoke
+            list(youtube_search(f"{text} karaoke" if want_karaoke else text)), text, want_karaoke
         )
     library_matches = k.db.get_paths_by_youtube_ids([r.video_id for r in found])
     # The originals were asked for, or this very video was: nothing to protect them from.
     set_aside, unsure = {}, set()
     if not is_link and want_karaoke:
-        set_aside, unsure = _doubts([r for r in found if r.video_id not in library_matches], text)
+        set_aside, unsure = doubts([r for r in found if r.video_id not in library_matches], text)
     finder = DuplicateFinder(k.song_manager.songs, k.song_manager.display_name_from_path)
     return render_template(
         "partials/youtube_results.html",

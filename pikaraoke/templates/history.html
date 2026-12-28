@@ -404,9 +404,8 @@
 
 {% block content %}
 
-{% include 'partials/session_filter.html' %}
-
 <div class="table-toggle-row">
+	{% include 'partials/session_filter.html' %}
 	{% if selected_performer %}
 	{# Reached from a name in a session's singer list:
 	   performers grow without bound, so unlike the session filter there is no
